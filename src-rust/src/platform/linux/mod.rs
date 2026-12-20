@@ -401,18 +401,38 @@ fn with_input<T>(body: impl FnOnce(&mut wayland::Input) -> Result<T>) -> Result<
 
 fn listen(h: &'static Hyprland) -> Result<()> {
     let events = h.events()?;
-    let escape_keys = h.watch_keys().unwrap_or(false);
+    h.unwatch_keys();
     RUNNING.store(true, Ordering::Release);
     let refresher = thread::spawn(move || {
         let mut last = h.cursor().ok();
         let mut tick = 0u32;
+        // The key subscription runs only while a task does, so the timing of
+        // ordinary typing is not broadcast to Hyprland's event listeners.
+        let mut watching = false;
+        let mut last_busy = Instant::now();
         while RUNNING.load(Ordering::Acquire) {
             let busy = LOCK.get().is_some_and(|l| l.state() != "idle");
-            thread::sleep(Duration::from_millis(if busy { 25 } else { 200 }));
-            tick = tick.wrapping_add(1);
-            if escape_keys && tick.is_multiple_of(20) && h.refresh_keys().is_err() {
-                let _ = h.watch_keys();
+            if busy {
+                last_busy = Instant::now();
             }
+            // A first Escape can end the task; keep listening long enough for
+            // the second one to count as an emergency stop.
+            let recent = last_busy.elapsed() < Duration::from_secs(3);
+            if recent && (!watching || (tick.is_multiple_of(20) && h.refresh_keys().is_err())) {
+                watching = h.watch_keys().unwrap_or(false);
+            } else if !recent && watching {
+                h.unwatch_keys();
+                watching = false;
+            }
+            // Poll fast during a task; when idle, still notice a new task
+            // within one fast tick.
+            for _ in 0..if recent { 1 } else { 8 } {
+                thread::sleep(Duration::from_millis(25));
+                if !recent && LOCK.get().is_some_and(|l| l.state() != "idle") {
+                    break;
+                }
+            }
+            tick = tick.wrapping_add(1);
             let Ok(now) = h.cursor() else { continue };
             // Hover records every pointer move before making it, so this needs
             // no quiet period and still sees the mouse while Hover types.
@@ -429,9 +449,11 @@ fn listen(h: &'static Hyprland) -> Result<()> {
             last = Some(now);
         }
     });
-    if HOST.protocols.input_idle {
+    static IDLE_WATCH: AtomicBool = AtomicBool::new(false);
+    if HOST.protocols.input_idle && !IDLE_WATCH.swap(true, Ordering::SeqCst) {
         thread::spawn(|| {
             let _ = wayland::watch_idle(|| physical(false), || {});
+            IDLE_WATCH.store(false, Ordering::SeqCst);
         });
     }
     for line in BufReader::new(events).lines() {
@@ -505,6 +527,15 @@ impl Native {
             *slot = fields;
         }
         Ok(f)
+    }
+    /// The pointer is still where Hover put it, right before a press, so a
+    /// mouse the user just moved does not take the click elsewhere.
+    fn still(&self, x: f64, y: f64) -> Result<()> {
+        ensure!(
+            near(hypr()?.cursor()?, (x, y)),
+            "Stopped, paused or focus changed"
+        );
+        Ok(())
     }
     /// Points at a spot and confirms the compositor put the cursor there.
     fn point(&self, input: &mut wayland::Input, x: f64, y: f64) -> Result<()> {
@@ -625,7 +656,12 @@ impl DesktopDriver for Native {
     }
     fn open_url(&self, url: &str) -> Result<()> {
         valid_http_url(url)?;
-        super::unsupported::opener(url)
+        let opener = on_path("xdg-open").context(
+            "Could not open your default browser. Install xdg-utils or open the address yourself.",
+        )?;
+        let mut command = Command::new(opener);
+        command.arg(url);
+        spawn_detached(command)
     }
     fn open_url_in(&self, url: &str, browser: Option<&str>) -> Result<()> {
         valid_http_url(url)?;
@@ -648,17 +684,14 @@ impl DesktopDriver for Native {
     }
     fn open_app(&self, app: &str) -> Result<()> {
         let name = app_query(app)?;
-        if let (Some(id), Some(launcher)) = (desktop_entry(&name), on_path("gtk-launch")) {
-            let mut command = Command::new(launcher);
-            command.arg(id);
-            return spawn_detached(command);
-        }
-        ensure!(
-            !name.contains(' ') && !name.contains('.'),
-            "Choose an installed application by name"
-        );
-        let exe = on_path(&name.to_lowercase()).context("That application is not installed")?;
-        spawn_detached(Command::new(exe))
+        // Only applications with a desktop entry. A bare program on PATH
+        // could be `poweroff`, which acts the moment it starts.
+        let id = desktop_entry(&name).context("That application is not installed")?;
+        let launcher = on_path("gtk-launch")
+            .context("Opening applications on Linux needs gtk-launch from GTK 3")?;
+        let mut command = Command::new(launcher);
+        command.arg(id);
+        spawn_detached(command)
     }
     fn dispatch(&self, w: &WindowInfo, a: &Action, l: &Interlock, t: u64) -> Result<()> {
         match &a.gesture {
@@ -712,6 +745,7 @@ impl DesktopDriver for Native {
                 check()?;
                 self.point(input, x, y)?;
                 check()?;
+                self.still(x, y)?;
                 hush();
                 input.button(true)?;
                 hush();
@@ -736,6 +770,7 @@ impl DesktopDriver for Native {
                 Gesture::Scroll { lines } => {
                     self.point(input, x, y)?;
                     check()?;
+                    self.still(x, y)?;
                     hush();
                     input.scroll(*lines)?;
                 }
@@ -784,6 +819,7 @@ impl DesktopDriver for Native {
                     let (tx, ty) = to.center();
                     self.point(input, x, y)?;
                     check()?;
+                    self.still(x, y)?;
                     hush();
                     input.button(true)?;
                     let mut error = None;

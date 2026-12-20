@@ -146,6 +146,34 @@ pub(super) fn fill_labels(targets: &mut [Target], spans: &[Span]) {
     }
 }
 
+/// Which of an application's windows is the compositor's window: the right
+/// size, then the same title, then the active one. With several equal
+/// candidates it refuses, because mapping another window's controls onto
+/// this one would send clicks to the wrong places.
+pub(super) fn pick_frame(frames: &[(String, Rect, bool)], win: &WindowInfo) -> Option<usize> {
+    let fits = |r: &Rect| {
+        r.valid()
+            && r.w >= win.bounds.w - 4.
+            && r.h >= win.bounds.h - 4.
+            && r.w <= win.bounds.w + 120.
+            && r.h <= win.bounds.h + 120.
+    };
+    let sized: Vec<usize> = (0..frames.len()).filter(|&i| fits(&frames[i].1)).collect();
+    let titled: Vec<usize> = sized
+        .iter()
+        .copied()
+        .filter(|&i| frames[i].0 == win.title)
+        .collect();
+    let pool = if titled.is_empty() { sized } else { titled };
+    match pool.as_slice() {
+        [one] => Some(*one),
+        _ => {
+            let active: Vec<usize> = pool.iter().copied().filter(|&i| frames[i].2).collect();
+            (active.len() == 1).then(|| active[0])
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Node {
     bus: String,
@@ -357,14 +385,13 @@ impl Atspi {
                     && states.has(state::SHOWING)
             })
             .collect();
-        frames
+        let seen: Vec<(String, Rect, bool)> = frames
             .iter()
-            .find(|(_, _, s)| s.has(state::ACTIVE))
-            .or_else(|| frames.iter().find(|(n, _, _)| self.name(n) == win.title))
-            .or(frames.first())
-            .map(|(n, _, _)| n.clone())
+            .map(|(n, _, s)| (self.name(n), self.extents(n), s.has(state::ACTIVE)))
+            .collect();
+        pick_frame(&seen, win).map(|i| frames[i].0.clone())
     }
-    fn facts(&self, nodes: Vec<Node>) -> Vec<Facts> {
+    fn facts(&self, nodes: Vec<Node>, deadline: Instant) -> Vec<Facts> {
         let chunk = nodes.len().div_ceil(WORKERS).max(1);
         std::thread::scope(|s| {
             let handles: Vec<_> = nodes
@@ -373,6 +400,14 @@ impl Atspi {
                     s.spawn(move || {
                         part.iter()
                             .map(|node| {
+                                if Instant::now() > deadline {
+                                    return Facts {
+                                        node: node.clone(),
+                                        role: 0,
+                                        states: States::default(),
+                                        children: Vec::new(),
+                                    };
+                                }
                                 let states = self.states(node);
                                 let showing = states.has(state::SHOWING);
                                 Facts {
@@ -390,6 +425,7 @@ impl Atspi {
                     })
                 })
                 .collect();
+            // A worker that died loses its nodes, never the order of the rest.
             handles
                 .into_iter()
                 .flat_map(|h| h.join().unwrap_or_default())
@@ -403,6 +439,7 @@ impl Atspi {
             .context("This application does not publish its controls")?;
         let (dx, dy) = offset(win.bounds, self.extents(&frame));
         let start = Instant::now();
+        let deadline = start + 2 * BUDGET;
         let mut level = self.children(&frame);
         let mut seen = 0;
         let mut found: Vec<(Facts, Kind)> = Vec::new();
@@ -415,7 +452,7 @@ impl Atspi {
             level.truncate(MAX_NODES - seen);
             seen += level.len();
             let mut next = Vec::new();
-            for facts in self.facts(std::mem::take(&mut level)) {
+            for facts in self.facts(std::mem::take(&mut level), deadline) {
                 if !facts.states.has(state::SHOWING) {
                     continue;
                 }
@@ -439,6 +476,9 @@ impl Atspi {
                         s.spawn(move || {
                             part.iter()
                                 .map(|(f, k)| {
+                                    if Instant::now() > deadline {
+                                        return (String::new(), Rect::default(), String::new());
+                                    }
                                     let name = self.name(&f.node);
                                     let rect = self.extents(&f.node);
                                     let text = match k {
@@ -454,12 +494,20 @@ impl Atspi {
                         })
                     })
                     .collect();
+                // Details are matched to nodes by position, so a worker that
+                // died is replaced by empty entries of the same length.
                 handles
                     .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_default())
+                    .zip(wanted.chunks(chunk))
+                    .flat_map(|(h, part)| {
+                        h.join().unwrap_or_else(|_| {
+                            vec![(String::new(), Rect::default(), String::new()); part.len()]
+                        })
+                    })
                     .collect()
             })
         };
+        scan.partial |= Instant::now() > deadline;
         for ((facts, k), (name, raw, text)) in found.into_iter().zip(details) {
             let rect = if raw.valid() {
                 Rect {
@@ -628,6 +676,56 @@ mod tests {
         // X11 clients already report screen positions.
         assert_eq!(offset(window, window), (0., 0.));
         assert_eq!(offset(window, Rect::default()), (3446., 898.));
+    }
+
+    #[test]
+    fn only_a_window_of_the_right_size_and_title_is_read() {
+        let win = WindowInfo {
+            title: "Inbox".into(),
+            bounds: Rect {
+                x: 50.,
+                y: 40.,
+                w: 800.,
+                h: 600.,
+            },
+            ..Default::default()
+        };
+        let r = |w: f64, h: f64| Rect { x: 0., y: 0., w, h };
+        let f = |name: &str, rect: Rect, active: bool| (name.to_owned(), rect, active);
+        assert_eq!(
+            pick_frame(
+                &[
+                    f("Settings", r(400., 300.), true),
+                    f("Inbox", r(800., 600.), false)
+                ],
+                &win
+            ),
+            Some(1)
+        );
+        // Client-drawn shadows make the frame a little larger.
+        assert_eq!(
+            pick_frame(&[f("Inbox", r(852., 652.), false)], &win),
+            Some(0)
+        );
+        // A single right-sized window with a different title is accepted.
+        assert_eq!(
+            pick_frame(&[f("Inbox - Mail", r(800., 600.), false)], &win),
+            Some(0)
+        );
+        // Two identical windows: the active one, or none.
+        let twins = [
+            f("Inbox", r(800., 600.), false),
+            f("Inbox", r(800., 600.), true),
+        ];
+        assert_eq!(pick_frame(&twins, &win), Some(1));
+        let lost = [
+            f("Inbox", r(800., 600.), false),
+            f("Inbox", r(800., 600.), false),
+        ];
+        assert_eq!(pick_frame(&lost, &win), None);
+        // The wrong size is never guessed at.
+        assert_eq!(pick_frame(&[f("Inbox", r(1200., 900.), true)], &win), None);
+        assert_eq!(pick_frame(&[], &win), None);
     }
 
     #[test]

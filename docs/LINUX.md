@@ -24,7 +24,7 @@ Other compositors and X11 start the app, but desktop control is reported as unav
 | Pause on outside pointer or key input | Yes | No | `V22` |
 | Stop on a double Escape | Yes on Hyprland 0.55 and later | No | `V22` |
 | Refuse covered targets, withhold pixels of covered windows, protect frames with a password field | Yes | No | `V22` |
-| Open URLs, a named browser or an application | Code complete, input validation unit tested | URLs only | Not exercised |
+| Open URLs, a named browser or an application with a desktop entry | Code complete, input validation unit tested | URLs only | Not exercised |
 | Tab batches, display targeting, window and system commands | No | No | No adapter |
 | Target highlight overlay | No. Wayland does not let an application place its own window. Review cards still show every step | No | |
 | Saving keys in the app | No. Keys come from the environment or `~/.env` | Same | No credential store adapter |
@@ -48,7 +48,7 @@ Safety follows the other platforms. Every input step checks that the task is sti
 
 Typed text uses a keymap Hover sends with its virtual keyboard, so any character types regardless of your layout. Toolkits match shortcuts and Enter by key position in the keymap they started with, so Hover puts named keys and shortcut letters where your own keymap has them, and restores your keymap after every action so applications that start later read the right one.
 
-The key subscription lives inside Hyprland while Hover runs. It removes itself within seconds if Hover stops refreshing it, and it never sends which key you pressed, because every program listening to Hyprland's event socket can see its events.
+The key subscription lives inside Hyprland only while a task runs. It removes itself within seconds if Hover stops refreshing it, and it never sends which key you pressed, because every program listening to Hyprland's event socket can see its events.
 
 Hover also adds a Hyprland window rule so its own bar and review card float and stay pinned instead of reflowing the windows it is about to control. A floating Hover window over a target blocks that click, as any covering window does. Move it aside.
 
@@ -112,6 +112,8 @@ WAYLAND_DISPLAY=wayland-2 HYPRLAND_INSTANCE_SIGNATURE=<nested instance> \
 - Hyprland applies its key bindings to virtual keyboards too. A Hover shortcut such as Alt+Left also triggers a Hyprland binding on the same keys.
 - Without a readable physical keymap Hover assumes your main keyboard's layout as Hyprland reports it.
 - While Hover is typing or pressing keys, other keys you press do not pause it, because Hyprland does not say which keyboard a key came from. Moving the mouse and a double Escape still work during typing.
+- The double Escape stop watches the key in the Escape position. If you remapped Escape to another key, use Stop in Hover instead.
+- Hover opens only applications that have a desktop entry, never a bare program on `PATH`.
 - There is no OCR on Linux. Applications that publish no controls are offered as a grid over the window image.
 
 Contributions are welcome. Start from `Host` in `src-rust/src/platform/linux/mod.rs`: turn a capability on only when its adapter and a test exist.
