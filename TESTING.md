@@ -115,6 +115,7 @@ The Cargo examples in `src-rust/examples/` (`audio_check`, `discovery`, `shop_ch
 | --- | --- | --- |
 | `node scripts/launch-smoke.mjs src-rust/target/debug/reflexdesk` | The built app starts on a throwaway isolated profile and the interface itself reports ready. A blank or crashed view fails | A desktop session, or `xvfb-run` on Linux |
 | `scripts/linux-container-check.sh` | The Linux build compiles, lints, passes its tests and starts under a virtual display | Docker |
+| `cargo run --example linux_check -- ../scripts/linux-fixture-window.py` | The Linux adapter reads, clicks, types, scrolls and sends shortcuts in a GTK fixture, refuses covered and protected targets, pauses on outside input and stops on a double Escape | Hyprland, ideally nested, Python GObject, `grim`, `wtype`. See [docs/LINUX.md](docs/LINUX.md) |
 | `cargo run --bin reflexdesk -- doctor` | Prints what this copy can do on this machine and which providers it can see | Nothing |
 | `cargo run --example routing_eval` | Scores the local routing rules on a frozen request set. Add `--decision` to include the Decision 2 intent check | A Google key for `--decision` |
 | `cargo test --test decision_trace` | The real router against mock Decision and model services: when each is asked, and that failures never weaken review | Nothing |

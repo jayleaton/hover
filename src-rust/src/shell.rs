@@ -703,7 +703,7 @@ fn display_event(app: &AppHandle, kind: &str, payload: Value) {
             send(app, "widget", kind, &payload);
             return;
         }
-        "label" => {
+        "label" if OVERLAY => {
             if let Some(w) = app.get_webview_window("overlay") {
                 let _ = w.set_size(LogicalSize::new(380., 74.));
                 let _ = w.center();
@@ -712,7 +712,7 @@ fn display_event(app: &AppHandle, kind: &str, payload: Value) {
                 retire_overlay(app, 3500);
             }
         }
-        "step" | "target" => {
+        "step" | "target" if OVERLAY => {
             if let (Ok(rect), Some(w)) = (
                 serde_json::from_value::<Rect>(payload["rect"].clone()),
                 app.get_webview_window("overlay"),
@@ -766,6 +766,10 @@ fn window_theme(app: &AppHandle, appearance: &Value) {
         paint[0], paint[1], paint[2], 255,
     )));
 }
+/// Wayland does not let an application place its own windows, so on Linux
+/// the target highlight would open as an ordinary window. Review cards and
+/// the activity log still show every step.
+const OVERLAY: bool = cfg!(not(target_os = "linux"));
 fn retire_overlay(app: &AppHandle, ms: u64) {
     let id = OVERLAY_ID.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
@@ -1769,7 +1773,7 @@ fn windows(app: &AppHandle) -> Result<()> {
         // The overlay only draws target highlights during desktop control.
         // GTK aborts when a window that has never been shown is made
         // click-through, and a host without desktop control never shows it.
-        if id == "overlay" && crate::platform::capabilities().desktop_control {
+        if id == "overlay" && OVERLAY && crate::platform::capabilities().desktop_control {
             win.set_ignore_cursor_events(true)?;
         }
     }

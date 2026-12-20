@@ -50,7 +50,7 @@ pub async fn report() -> Value {
         local_server("http://127.0.0.1:1234/v1/models")
     );
     let decision = if !supports.desktop_control {
-        "unavailable: no desktop adapter on this operating system"
+        "unavailable: no desktop adapter for this session"
     } else if prefs.local_only {
         "off: Device only"
     } else if !prefs.reflex {
@@ -71,6 +71,7 @@ pub async fn report() -> Value {
         "first_run": !dir.join("settings.json").is_file(),
         "supports": supports,
         "permissions": permissions,
+        "desktop": platform::host_report(),
         "executor": prefs.executor(),
         "voice": prefs.voice,
         "decision_2": decision,
@@ -132,6 +133,33 @@ pub fn run(args: &[String]) -> i32 {
         line(label, yes(&report["supports"][key]));
     }
     println!();
+    let desktop = &report["desktop"];
+    if desktop.is_object() {
+        line(
+            "Compositor",
+            desktop["compositor"].as_str().unwrap_or("unknown"),
+        );
+        line(
+            "AT-SPI for browsers",
+            match desktop["accessibility_enabled"].as_bool() {
+                Some(true) => "on",
+                Some(false) => "off: turn on in Desktop setup",
+                None => "bus unavailable",
+            },
+        );
+        line(
+            "Double Escape stop",
+            if desktop["escape_stop"] == true {
+                "yes"
+            } else {
+                "no: any key pauses"
+            },
+        );
+        if let Some(issue) = desktop["issue"].as_str() {
+            line("Next step", issue);
+        }
+        println!();
+    }
     if report["supports"]["desktop_control"] == true {
         let input_monitoring = report["permissions"]["monitor_allowed"] == true
             || report["permissions"]["monitor"] == true;

@@ -816,7 +816,20 @@ impl Permissions {
     /// The recovery step for a host with the given capabilities.
     pub fn control_issue_on(&self, supports: &crate::platform::Capabilities) -> &'static str {
         if !supports.desktop_control {
-            return "Desktop control is not available on this operating system yet. Chat, research, Studio, memory and voice still work.";
+            return if supports.platform == "linux" {
+                "Desktop control on Linux needs a Hyprland session. Chat, research, Studio, memory and voice still work."
+            } else {
+                "Desktop control is not available on this operating system yet. Chat, research, Studio, memory and voice still work."
+            };
+        }
+        if supports.platform == "linux" {
+            return if !self.accessibility {
+                "Open Desktop setup to turn on desktop accessibility so Hover can read controls."
+            } else if !self.monitor {
+                "The input monitor that pauses Hover when you move the mouse or type is not running. Restart Hover."
+            } else {
+                "Bring the window you want to control to the front, then try again."
+            };
         }
         if supports.platform == "windows" {
             return if !self.monitor {

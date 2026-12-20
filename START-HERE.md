@@ -14,7 +14,7 @@ Hover runs on your computer, floats above your apps, lets you bring your own AI 
 | `docs/VOICE-TESTING-PLAYBOOK.md` | The speaker-to-mic autonomous testing loop shown in the video so your coding agent can test and fix any voice project while you are away from your desk. |
 | `INTEGRATIONS.md` | Detailed wiring for ChatGPT/Codex, Claude Code, Antigravity (`agy`), OpenRouter, Ollama, LM Studio, Google Workspace, Fish Audio, Gemini Live, Firecrawl, and MCP clients. |
 | `docs/DECISION-2.md` | Exact breakdown of the 5-question Gemini Decision 2 safety and targeting pass, thresholds, fallbacks, and local measurements. |
-| `docs/VERIFICATION.md` | Full record separating what was tested on macOS from what is experimental on Windows and preview-only on Linux. |
+| `docs/VERIFICATION.md` | Full record separating what was tested on macOS from what is experimental on Windows and a preview on Linux. |
 | `.env.example` | Clean template of all supported optional API keys and environment switches (no secrets included). |
 | `src-rust/` and `public/` | Complete MIT-licensed Rust, Tauri, and frontend source code. |
 | `browser-guard/` | Optional Chromium extension that scans hidden page text for prompt injection and can signal Hover to stop. |
@@ -23,7 +23,7 @@ Hover runs on your computer, floats above your apps, lets you bring your own AI 
 
 - **macOS 14 or later** is the primary tested platform for desktop control, clicking, typing, and voice.
 - **Windows 10 and 11** remain **experimental**. CI checks builds and launch. A [contributor reported](https://github.com/promptadvisers/hover/pull/7) a successful click in a dedicated test window.
-- **Linux** is **preview only** for chat, tools, and MCP bridge (no desktop control adapter yet). See [docs/LINUX.md](docs/LINUX.md).
+- **Linux** is a **preview**. Desktop control works on Hyprland only (when stop monitoring is available) and has been checked against a fixture window, not yet by a person using the app. See [docs/LINUX.md](docs/LINUX.md).
 - **Hover itself is 100% free and MIT licensed.** Third-party APIs and voice services (Google AI Studio, Fish Audio, Firecrawl, OpenAI, Anthropic) have their own pricing and terms. You can run Hover offline for text tasks using **Local (Ollama or LM Studio)** with **Device only** enabled.
 
 ## Fastest path to your first working command (5 to 10 minutes)

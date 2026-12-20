@@ -1,15 +1,19 @@
-//! Hosts without a desktop adapter (Linux today). The app runs: chat, research,
-//! Studio, memory, voice and the local bridge. It cannot read or control other
+//! Hosts without a desktop adapter. The app runs: chat, research, Studio,
+//! memory, voice and the local bridge. It cannot read or control other
 //! windows, and it says so instead of failing in a platform-specific way.
+//! Linux shares the `xdg-open` helpers here.
 use super::*;
+#[cfg(not(target_os = "linux"))]
 use anyhow::bail;
 
+#[cfg(not(target_os = "linux"))]
 pub const UNAVAILABLE: &str =
     "Desktop control is not available on this operating system yet. Chat, research, Studio, memory and voice still work.";
 
+#[cfg(not(target_os = "linux"))]
 pub struct Native;
 
-fn opener(target: &str) -> Result<()> {
+pub(crate) fn opener(target: &str) -> Result<()> {
     let status = std::process::Command::new("xdg-open")
         .arg(target)
         .stdin(std::process::Stdio::null())
@@ -23,6 +27,7 @@ fn opener(target: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
 impl DesktopDriver for Native {
     fn permissions(&self) -> Permissions {
         Permissions::default()

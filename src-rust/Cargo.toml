@@ -50,6 +50,13 @@ subtle = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = {version="0.32",features=["client","staging"]}
+wayland-protocols-misc = {version="0.3",features=["client"]}
+wayland-protocols-wlr = {version="0.3",features=["client"]}
+zbus = {version="5",default-features=false,features=["blocking-api","async-io"]}
+
 [target.'cfg(windows)'.dependencies]
 windows = {version="0.62",features=[
  "Win32_Foundation","Win32_Graphics_Gdi","Win32_Graphics_Direct3D","Win32_Graphics_Direct3D11",

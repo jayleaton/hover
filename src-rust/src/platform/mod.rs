@@ -14,13 +14,33 @@ pub use macos::Native;
 pub(crate) use windows::region;
 #[cfg(windows)]
 pub use windows::Native;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::open_browser;
+#[cfg(target_os = "linux")]
+pub use linux::Native;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) mod unsupported;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub(crate) use unsupported::open_browser;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub use unsupported::Native;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn region() -> String {
     String::new()
+}
+
+/// Session details behind the Linux capability flags, for `doctor`.
+pub fn host_report() -> serde_json::Value {
+    #[cfg(target_os = "linux")]
+    {
+        linux::host().report()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        serde_json::Value::Null
+    }
 }
 
 /// What this build can do on this operating system. The interface, error
@@ -136,10 +156,29 @@ pub fn capabilities() -> Capabilities {
             content_protection: true,
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     {
+        let host = linux::host();
         Capabilities {
             platform: "linux",
+            desktop_control: host.desktop_control(),
+            takeover_monitor: host.desktop_control(),
+            screen_capture: host.screen_capture(),
+            tab_batches: false,
+            displays: false,
+            window_actions: false,
+            system_commands: false,
+            grok_composer: false,
+            credential_store: false,
+            // Wayland compositors do not let an application register one.
+            global_shortcut: std::env::var_os("WAYLAND_DISPLAY").is_none(),
+            content_protection: false,
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        Capabilities {
+            platform: std::env::consts::OS,
             desktop_control: false,
             takeover_monitor: false,
             screen_capture: false,

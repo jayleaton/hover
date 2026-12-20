@@ -35,7 +35,7 @@ Hover is an [open-source](LICENSE) assistant that floats above your apps. Use it
 
 ## Quick start
 
-**Start on macOS 14 or later** for desktop control. Windows is experimental. Linux has no desktop control yet. [Compare platforms](#status-at-a-glance).
+**Start on macOS 14 or later** for desktop control. Windows is experimental. Linux desktop control is a Hyprland preview. [Compare platforms](#status-at-a-glance).
 
 ### 1. Build from source
 
@@ -235,11 +235,11 @@ Hover was built and filmed on a Mac. The [verification log](docs/VERIFICATION.md
 
 | | macOS 14+ | Windows 10 and 11 | Linux |
 | --- | --- | --- | --- |
-| Builds, tests pass | Yes `V1` `V3` | Yes in CI `V4` | Yes `V6` |
+| Builds, tests pass | Yes `V1` `V3` | Yes in CI `V4` | Yes `V6` `V21` |
 | App starts, interface ready | Yes `V7` | Yes in CI `V5` | Yes under a virtual display `V6` |
 | Chat, memory, research, Studio, MCP bridge | Yes | Expected, not exercised by a person | Expected, not exercised by a person |
-| Read windows, click, type | Yes `V8` `V18` | [Contributor-reported fixture click](https://github.com/promptadvisers/hover/pull/7). Typing unverified | Not available |
-| Pause when you move the mouse, stop on double Escape | Yes | Synthetic Escape reported in the fixture. Physical takeover unverified | Not available |
+| Read windows, click, type | Yes `V8` `V18` | [Contributor-reported fixture click](https://github.com/promptadvisers/hover/pull/7). Typing unverified | Hyprland only (when stop monitoring is available). Adapter checked against a fixture window `V22`, not yet driven through the app by a person |
+| Pause when you move the mouse, stop on double Escape | Yes | Synthetic Escape reported in the fixture. Physical takeover unverified | Hyprland only, with synthetic outside input `V22` |
 | Tab batches, displays, window and system commands | Yes | Not available yet | Not available |
 | Voice | Works on the author's Mac. Not re-verified at a microphone for this release | Not verified | Not verified |
 | Saved keys | Keychain | Credential Manager | Environment or `~/.env` only |
@@ -250,7 +250,7 @@ If you are on Windows, expect rough edges and please [report what you find](http
 
 If you came from Mark Kashef's video, start with [START-HERE.md](START-HERE.md), read [Mark's Reverse-Engineering Guide](docs/REVERSE-ENGINEERING-GUIDE.md) for the full 6-step rebuild workflow and copy-ready prompts, and see [the Autonomous Voice Testing Playbook](docs/VOICE-TESTING-PLAYBOOK.md) for the speaker-to-mic testing loop. Here is what to expect when you try the filmed demos:
 
-- **The filmed demos ran on macOS.** Windows remains experimental and Linux is a preview. See [platform status](#status-at-a-glance).
+- **The filmed demos ran on macOS.** Windows remains experimental and Linux desktop control was checked only against a fixture window on Hyprland. See [platform status](#status-at-a-glance).
 - **The opening demos used a Mac, Chrome, Fish Audio, Firecrawl and a Google key**, all set up beforehand. Each of those is optional here, and each demo needs the service it used.
 - **The research and infographic demos had help.** The filming build carried a short note about the product being discussed, because speech recognition and web search both confuse its name with the sport. That note is not in this repo. Ask the same question here and you get what a general search returns.
 - **The live voice segment used a Fish agent tuned in the author's account** for faster interruption. A new account starts with Fish's defaults.
@@ -327,6 +327,6 @@ Delete the app, then remove what it stored.
 
 ## Contributing and license
 
-Issues and pull requests are welcome, especially first-hand reports from Windows and a real Linux adapter. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Issues and pull requests are welcome, especially first-hand reports from Windows and from Linux desktops other than Hyprland. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Hover is [MIT licensed](LICENSE). The original illustrations in [docs/img](docs/img) use the same license. Interface captures use the project’s UI test fixtures with sample data.
