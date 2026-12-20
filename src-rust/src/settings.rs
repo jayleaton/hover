@@ -366,6 +366,27 @@ impl Prefs {
             format!("{model} · {name}")
         }
     }
+    /// Choose the model for the selected harness. An empty ID means the CLI
+    /// default and is only accepted by a subscription CLI.
+    pub fn set_model(&mut self, choice: &str) -> Result<()> {
+        let choice = choice.trim().to_owned();
+        let field = match self.vessel {
+            Vessel::Codex => {
+                self.codex_preset = CodexPreset::Standard;
+                &mut self.codex_model
+            }
+            Vessel::Claude => &mut self.claude_model,
+            Vessel::Openai => &mut self.openai_model,
+            Vessel::Anthropic => &mut self.anthropic_model,
+            Vessel::Local => &mut self.local_model,
+            Vessel::Compatible => &mut self.compatible_model,
+            Vessel::Gemini | Vessel::Carbon => {
+                bail!("Gemini has fixed models. Choose Neon or Carbon.")
+            }
+        };
+        *field = choice;
+        Ok(())
+    }
     pub fn require_network(&self) -> Result<()> {
         ensure!(
             !self.local_only,
@@ -1069,6 +1090,45 @@ mod tests {
         .matches_endpoint(&p)
         .unwrap());
         assert!(!Keys::default().matches_endpoint(&p).unwrap());
+    }
+    #[test]
+    fn each_harness_keeps_its_own_model_choice() {
+        let mut p = Prefs {
+            vessel: Vessel::Codex,
+            codex_preset: CodexPreset::AstraFast,
+            ..Default::default()
+        };
+        p.set_model(" gpt-custom ").unwrap();
+        assert_eq!(
+            (p.codex_model.as_str(), p.codex_preset),
+            ("gpt-custom", CodexPreset::Standard)
+        );
+        for (vessel, model) in [
+            (Vessel::Claude, "opus"),
+            (Vessel::Openai, "gpt-4.1"),
+            (Vessel::Anthropic, "claude-sonnet-4-6"),
+            (Vessel::Local, "qwen3:8b"),
+            (Vessel::Compatible, "org/model"),
+        ] {
+            p.vessel = vessel;
+            p.set_model(model).unwrap();
+            p.validate().unwrap();
+            assert!(p.executor().starts_with(model), "{vessel:?}");
+        }
+        assert_eq!(p.codex_model, "gpt-custom");
+        assert_eq!(p.claude_model, "opus");
+        p.vessel = Vessel::Claude;
+        p.set_model("").unwrap();
+        assert_eq!(p.executor(), "Claude CLI");
+        p.validate().unwrap();
+        p.vessel = Vessel::Local;
+        p.set_model("").unwrap();
+        assert!(p.validate().is_err());
+        p.vessel = Vessel::Gemini;
+        assert!(p.set_model("gemini-other").is_err());
+        p.vessel = Vessel::Claude;
+        p.set_model("--dangerously-skip-permissions").unwrap();
+        assert!(p.validate().is_err());
     }
     #[test]
     fn old_preferences_gain_explicit_defaults_without_changing_selected_service() {

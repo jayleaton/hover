@@ -111,8 +111,13 @@ impl Connections {
                 // accepts a connection draft, endpoint, secret or access flag.
                 let _guard = rt.edit()?;
                 let mut p = self.revision(rt, &data)?;
-                ensure!(!p.local_only, "Device only keeps cloud services off");
-                match arg("field")? {
+                let field = arg("field")?;
+                // Device only can still switch the model on its local server.
+                ensure!(
+                    !p.local_only || (field == "model" && p.vessel == Vessel::Local),
+                    "Device only keeps cloud services off"
+                );
+                match field {
                     "vessel" => match arg("choice")? {
                         "codex" | "astra_fast" | "sol_ultrafast" => {
                             p.vessel = Vessel::Codex;
@@ -124,11 +129,7 @@ impl Connections {
                         }
                         _ => p.vessel = serde_json::from_value(data["choice"].clone())?,
                     },
-                    "codex_model" => {
-                        ensure!(p.vessel == Vessel::Codex, "Choose Codex CLI first");
-                        p.codex_preset = settings::CodexPreset::Standard;
-                        p.codex_model = arg("choice")?.trim().to_owned();
-                    }
+                    "model" => p.set_model(arg("choice")?)?,
                     "voice" => p.voice = serde_json::from_value(data["choice"].clone())?,
                     _ => bail!("Choose an execution model or voice service"),
                 }

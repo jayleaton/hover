@@ -24,6 +24,7 @@ All notable changes to Hover are documented here.
 - A text-only model that rejects a screenshot is asked again without it.
 - Local servers accept an optional API key, saved per loopback address or bound with `LOCAL_API_KEY` and `LOCAL_BASE_URL`. A **CLI proxy** preset (`http://127.0.0.1:8317/v1`) reuses existing CLI sign-ins through a local OpenAI-style proxy, and `reflexdesk doctor` reports one.
 - Codex and Claude CLIs keep the machine's network proxy settings.
+- The chat model button picks the model for whichever harness is selected (Codex, Claude, OpenAI, Anthropic, Local or Compatible), not only Codex. Claude offers its Opus, Sonnet and Haiku aliases. Device only can still switch the local model.
 - Connect an MCP client offers an Antigravity CLI command.
 
 ### Voice and interface

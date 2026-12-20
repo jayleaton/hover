@@ -109,7 +109,7 @@ const field = (prompt) =>
   `<input id="goal" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" maxlength="4000" aria-label="Command" placeholder="${prompt}" required>`
 const widgetField = `<textarea id="goal" rows="1" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" maxlength="4000" aria-label="Command" placeholder="Ask anything" required></textarea>`
 const resume = `<button type="button" data-action="resume" class="resume" hidden>Resume</button>`
-const chatModel = `<button class="chat-model" data-action="codex-model" type="button" aria-haspopup="dialog" hidden><span>Codex</span>${icon('caret-down')}</button>`
+const chatModel = `<button class="chat-model" data-action="pick-model" type="button" aria-haspopup="dialog" hidden><span>Codex</span>${icon('caret-down')}</button>`
 const chatToolbar = `<div class="chat-toolbar">
   <button type="button" class="new-chat" data-action="new-chat">${icon('plus')}<span>New chat</span></button>
   ${select('chat-picker', { '': 'Current chat' }, 'Chat history')}

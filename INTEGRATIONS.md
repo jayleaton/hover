@@ -36,6 +36,8 @@ Use a trusted server for local models. A loopback connection only controls where
 
 Open **Connections > Execution**. Use the CLI default if you already have a subscription. Use **+** to create a separately named profile for another account. ChatGPT and Claude maintain their own sign-ins. Use the provider's own CLI to manage or revoke a session.
 
+Choose the harness in **Execution model** and its model in the field below it. The model button next to a chat switches the model of the selected harness without opening Connections. Gemini 4 Neon and Carbon are fixed models, chosen as harnesses. To run Antigravity, Gemini, Claude or Codex models through existing CLI sign-ins without a Hover sign-in, use a CLI proxy as the Local model.
+
 Test the draft and save. A failed connection test leaves the saved model unchanged. A stale draft must be refreshed if another window saves first. Finish an active run or voice session before switching. Switching models does not move API keys, switch the speech provider or delete local memory.
 
 If a direct API key returns HTTP 401, check that service's credential and account access. A working Claude subscription and an Anthropic API key are separate credentials. The same distinction applies to ChatGPT and the OpenAI API.

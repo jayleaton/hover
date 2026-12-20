@@ -1,39 +1,66 @@
 import { codexPresets, icon, option, safe } from "./layout.js";
 
-export function codexModelLabel(prefs) {
-  return prefs.codex_preset && prefs.codex_preset !== "standard"
-    ? codexPresets[prefs.codex_preset]
-    : prefs.codex_model || "Codex CLI default";
+// Each harness keeps its own model. Gemini has fixed models chosen as a harness.
+const harnesses = {
+  codex: { name: "Codex", cli: true, list: true, presets: codexPresets },
+  claude: {
+    name: "Claude",
+    cli: true,
+    list: false,
+    aliases: { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" },
+  },
+  openai: { name: "OpenAI API", list: true },
+  anthropic: { name: "Anthropic API", list: true },
+  local: { name: "Local", list: true },
+  compatible: { name: "Compatible API", list: true },
+};
+
+export const hasModelChoice = (prefs) => !!harnesses[prefs.vessel];
+
+const presetChoice = (prefs) =>
+  prefs.vessel === "codex" &&
+  prefs.codex_preset &&
+  prefs.codex_preset !== "standard"
+    ? prefs.codex_preset
+    : "";
+
+export function modelLabel(prefs) {
+  const harness = harnesses[prefs.vessel];
+  if (!harness) return "";
+  const preset = presetChoice(prefs);
+  if (preset) return codexPresets[preset];
+  return prefs[prefs.vessel + "_model"] || harness.name + " CLI default";
 }
 
-export function codexModelPicker(dialog, prefs, listModels, apply) {
-  if (dialog.open) return;
-  const current =
-    prefs.codex_preset && prefs.codex_preset !== "standard"
-      ? prefs.codex_preset
-      : prefs.codex_model
-        ? `model:${prefs.codex_model}`
-        : "default";
-  dialog.innerHTML = `<form method="dialog" class="codex-dialog">
-    <h2 id="codex-chat-title">Codex model</h2>
-    <label for="codex-chat-choice">Model</label>
-    <div class="choice"><select id="codex-chat-choice">
-      ${option("default", "Codex CLI default")}
-      ${option("astra_fast", codexPresets.astra_fast)}
-      ${option("sol_ultrafast", codexPresets.sol_ultrafast)}
-      ${prefs.codex_model ? option(`model:${prefs.codex_model}`, prefs.codex_model) : ""}
+export function modelPicker(dialog, prefs, listModels, apply) {
+  const harness = harnesses[prefs.vessel];
+  if (dialog.open || !harness) return;
+  const model = prefs[prefs.vessel + "_model"] || "";
+  const preset = presetChoice(prefs);
+  const extras = { ...harness.presets, ...harness.aliases };
+  delete extras.standard;
+  const current = preset || (model in extras ? model : model ? `model:${model}` : "default");
+  dialog.innerHTML = `<form method="dialog" class="model-dialog">
+    <h2 id="model-chat-title">${safe(harness.name)} model</h2>
+    <label for="model-chat-choice">Model</label>
+    <div class="choice"><select id="model-chat-choice">
+      ${harness.cli ? option("default", harness.name + " CLI default") : ""}
+      ${Object.entries(extras)
+        .map(([key, label]) => option(key, label))
+        .join("")}
+      ${model && !(model in extras) ? option(`model:${model}`, model) : ""}
       ${option("custom", "Enter a model ID…")}
     </select>${icon("caret-down")}</div>
-    <label hidden>Model ID<input id="codex-chat-custom" maxlength="180" spellcheck="false" autocomplete="off" value="${safe(prefs.codex_model)}"></label>
-    <button type="button" class="soft" id="codex-chat-list">Load CLI models</button>
-    <p class="dialog-detail" id="codex-chat-note" role="status"></p>
+    <label hidden>Model ID<input id="model-chat-custom" maxlength="180" spellcheck="false" autocomplete="off" value="${safe(model)}"></label>
+    ${harness.list ? `<button type="button" class="soft" id="model-chat-list">Load models</button>` : ""}
+    <p class="dialog-detail" id="model-chat-note" role="status"></p>
     <div class="button-row"><button class="soft push" type="button" value="cancel">Cancel</button><button class="primary" type="submit" value="apply">Use model</button></div>
   </form>`;
   const form = dialog.querySelector("form");
   const select = form.querySelector("select");
   const custom = form.querySelector("input");
-  const load = form.querySelector("#codex-chat-list");
-  const note = form.querySelector("#codex-chat-note");
+  const load = form.querySelector("#model-chat-list");
+  const note = form.querySelector("#model-chat-note");
   const save = form.querySelector('[value="apply"]');
   form.querySelector('[value="cancel"]').onclick = () => dialog.close();
   select.value = current;
@@ -43,32 +70,33 @@ export function codexModelPicker(dialog, prefs, listModels, apply) {
     custom.required = isCustom;
     if (isCustom) custom.focus();
   };
-  load.onclick = async () => {
-    load.disabled = true;
-    note.textContent = "Looking up CLI models…";
-    try {
-      const { models } = await listModels();
-      if (!form.isConnected) return;
-      const present = new Set([...select.options].map((item) => item.value));
-      for (const name of models || []) {
-        const id = `model:${name}`;
-        if (!present.has(id)) {
-          select.lastElementChild.insertAdjacentHTML(
-            "beforebegin",
-            option(id, name),
-          );
-          present.add(id);
+  if (load)
+    load.onclick = async () => {
+      load.disabled = true;
+      note.textContent = "Looking up models…";
+      try {
+        const { models } = await listModels();
+        if (!form.isConnected) return;
+        const present = new Set([...select.options].map((item) => item.value));
+        for (const name of models || []) {
+          const id = `model:${name}`;
+          if (!present.has(id)) {
+            select.lastElementChild.insertAdjacentHTML(
+              "beforebegin",
+              option(id, name),
+            );
+            present.add(id);
+          }
         }
+        note.textContent = models?.length
+          ? ""
+          : "No model list returned. Enter a model ID if you know it.";
+      } catch (error) {
+        if (form.isConnected) note.textContent = String(error?.message || error);
+      } finally {
+        load.disabled = false;
       }
-      note.textContent = models?.length
-        ? ""
-        : "The CLI returned no model list. Enter a model ID if you know it.";
-    } catch (error) {
-      if (form.isConnected) note.textContent = String(error?.message || error);
-    } finally {
-      load.disabled = false;
-    }
-  };
+    };
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (save.disabled) return;
@@ -76,16 +104,17 @@ export function codexModelPicker(dialog, prefs, listModels, apply) {
     save.disabled = true;
     note.textContent = "";
     try {
-      if (["astra_fast", "sol_ultrafast"].includes(id))
-        await apply("vessel", id);
+      if (harness.presets && id in harness.presets) await apply("vessel", id);
       else
         await apply(
-          "codex_model",
+          "model",
           id === "custom"
             ? custom.value.trim()
             : id.startsWith("model:")
               ? id.slice(6)
-              : "",
+              : id === "default"
+                ? ""
+                : id,
         );
       dialog.close();
     } catch (error) {
@@ -94,7 +123,7 @@ export function codexModelPicker(dialog, prefs, listModels, apply) {
       save.disabled = false;
     }
   };
-  dialog.setAttribute("aria-labelledby", "codex-chat-title");
+  dialog.setAttribute("aria-labelledby", "model-chat-title");
   dialog.onclose = () => {
     dialog.removeAttribute("aria-labelledby");
     dialog.replaceChildren();

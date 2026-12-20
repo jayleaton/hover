@@ -4506,14 +4506,14 @@ body.live[data-status='idle'] .compact .widget-strip .mute .ico {
 }
 .instrument.expanded.chat-model-visible .quick-model { display: none; }
 .sheet:not(.chat-model-visible) .mini-status[hidden] ~ .widget-access { margin-left: auto; }
-.codex-dialog { gap: 9px; }
-.codex-dialog h2 { margin: 0 0 4px; }
-.codex-dialog label { font-size: 12px; font-weight: 600; }
-.codex-dialog input, .codex-dialog select { width: 100%; min-width: 0; }
-.codex-dialog .choice .ico { pointer-events: none; }
-.codex-dialog input { display: block; margin-top: 5px; }
-.codex-dialog .dialog-detail { margin: 0; }
-.codex-dialog .dialog-detail:empty { display: none; }
+.model-dialog { gap: 9px; }
+.model-dialog h2 { margin: 0 0 4px; }
+.model-dialog label { font-size: 12px; font-weight: 600; }
+.model-dialog input, .model-dialog select { width: 100%; min-width: 0; }
+.model-dialog .choice .ico { pointer-events: none; }
+.model-dialog input { display: block; margin-top: 5px; }
+.model-dialog .dialog-detail { margin: 0; }
+.model-dialog .dialog-detail:empty { display: none; }
 [data-surface='widget'] dialog { max-width: 90%; max-height: 96%; padding: 15px; }
 
 .markdown-message { min-width: 0; max-width: 100%; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
