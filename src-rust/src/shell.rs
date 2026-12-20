@@ -58,6 +58,9 @@ fn place(app: &AppHandle) -> WidgetPlace {
         .map(|d| *d.place.lock().unwrap())
         .unwrap_or_default()
 }
+fn wayland() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
 fn move_widget(app: &AppHandle, x: f64, y: f64, done: bool) -> Result<()> {
     let w = app
         .get_webview_window("widget")
@@ -66,6 +69,12 @@ fn move_widget(app: &AppHandle, x: f64, y: f64, done: bool) -> Result<()> {
         (0.0..=800.).contains(&x) && (0.0..=600.).contains(&y),
         "Invalid drag point"
     );
+    if wayland() {
+        if !done {
+            let _ = w.start_dragging();
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     let pin = {
         extern "C" {
@@ -322,50 +331,58 @@ fn resize_widget(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let prev = w.outer_size()?;
-        let pos = w.outer_position()?;
-        let pinned = if let Some((cx, cy)) = saved.pin.filter(|_| anchor || view != "compact") {
-            app.monitor_from_point(cx, cy)?
-        } else {
-            None
-        };
+        let prev = w.outer_size().ok();
+        let pos = w.outer_position().ok();
+        let pinned = saved
+            .pin
+            .filter(|_| anchor || view != "compact")
+            .and_then(|(cx, cy)| app.monitor_from_point(cx, cy).ok().flatten());
         let screen = if pinned.is_some() {
             pinned.clone()
         } else if anchor {
-            let p = app.cursor_position()?;
-            app.monitor_from_point(p.x, p.y)?.or(w.current_monitor()?)
+            app.cursor_position()
+                .ok()
+                .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+                .or_else(|| w.current_monitor().ok().flatten())
         } else {
-            w.current_monitor()?
+            w.current_monitor().ok().flatten()
         };
         let scale = screen
             .as_ref()
             .map(|s| s.scale_factor())
-            .unwrap_or(w.scale_factor()?);
+            .or_else(|| w.scale_factor().ok())
+            .unwrap_or(1.);
         let size = LogicalSize::new(width, height).to_physical::<u32>(scale);
-        if size != prev {
+        if wayland() {
+            let _ = w.set_min_size(Some(size));
+            let _ = w.set_max_size(Some(size));
+        }
+        if prev != Some(size) {
             w.set_size(size)?;
         }
-        if let Some(screen) = screen {
-            let area = screen.work_area();
-            let clamp = |n: i32, low: i32, span: u32, length: u32| {
-                n.clamp(low, low + span.saturating_sub(length) as i32)
-            };
-            let (x, y) = if let Some((cx, cy)) = saved.pin.filter(|_| pinned.is_some()) {
-                (cx as i32 - size.width as i32 / 2, cy as i32)
-            } else if anchor {
-                (
-                    area.position.x + (area.size.width as i32 - size.width as i32) / 2,
-                    area.position.y + (5. * scale) as i32,
-                )
-            } else {
-                (pos.x + (prev.width as i32 - size.width as i32) / 2, pos.y)
-            };
-            let next = tauri::PhysicalPosition::new(
-                clamp(x, area.position.x, area.size.width, size.width),
-                clamp(y, area.position.y, area.size.height, size.height),
-            );
-            if next != pos {
-                w.set_position(next)?;
+        if !wayland() {
+            if let (Some(screen), Some(pos), Some(prev)) = (screen, pos, prev) {
+                let area = screen.work_area();
+                let clamp = |n: i32, low: i32, span: u32, length: u32| {
+                    n.clamp(low, low + span.saturating_sub(length) as i32)
+                };
+                let (x, y) = if let Some((cx, cy)) = saved.pin.filter(|_| pinned.is_some()) {
+                    (cx as i32 - size.width as i32 / 2, cy as i32)
+                } else if anchor {
+                    (
+                        area.position.x + (area.size.width as i32 - size.width as i32) / 2,
+                        area.position.y + (5. * scale) as i32,
+                    )
+                } else {
+                    (pos.x + (prev.width as i32 - size.width as i32) / 2, pos.y)
+                };
+                let next = tauri::PhysicalPosition::new(
+                    clamp(x, area.position.x, area.size.width, size.width),
+                    clamp(y, area.position.y, area.size.height, size.height),
+                );
+                if next != pos {
+                    let _ = w.set_position(next);
+                }
             }
         }
     }
@@ -378,6 +395,9 @@ fn guard_window(app: &AppHandle) -> Result<WebviewWindow> {
 // Keep the interactive widget clear of the target, even on mixed-DPI desktops.
 // The driver still verifies visible ownership under the pointer before each click.
 fn uncover(app: &AppHandle, target: Rect) -> Result<()> {
+    if wayland() {
+        return Ok(());
+    }
     let w = app
         .get_webview_window("widget")
         .context("Controls unavailable")?;
@@ -489,7 +509,9 @@ fn position(app: &AppHandle, win: &WebviewWindow, r: Rect, confirm: bool) -> Res
         (py * d).round() as i32,
     ))?;
     #[cfg(not(windows))]
-    win.set_position(tauri::LogicalPosition::new(px, py))?;
+    if !wayland() {
+        let _ = win.set_position(tauri::LogicalPosition::new(px, py));
+    }
     Ok(())
 }
 fn send(app: &AppHandle, to: &str, kind: &str, payload: &Value) {
@@ -1677,7 +1699,7 @@ fn windows(app: &AppHandle) -> Result<()> {
         .decorations(false)
         .transparent(true)
         .shadow(false)
-        .resizable(false)
+        .resizable(wayland())
         .skip_taskbar(true)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
@@ -1685,6 +1707,7 @@ fn windows(app: &AppHandle) -> Result<()> {
         .focused(false)
         .visible(false)
         .inner_size(w, h)
+        .min_inner_size(44., 42.)
         .content_protected(protect_capture)
         .on_navigation(internal)
         .on_permission_request(|view, kind| {
@@ -1751,22 +1774,28 @@ fn startup(app: &AppHandle) -> Result<()> {
     let chosen = std::env::var("HOVER_SHORTCUT")
         .ok()
         .filter(|v| !v.trim().is_empty() && v.len() <= 40);
-    for key in chosen
-        .iter()
-        .map(String::as_str)
-        .chain(defaults.iter().copied())
-    {
-        if app
-            .global_shortcut()
-            .on_shortcut(key, |h, _, event| {
-                if event.state == ShortcutState::Pressed {
-                    toggle(h);
-                }
-            })
-            .is_ok()
+    if wayland() {
+        if let Some(key) = chosen {
+            hotkey = key;
+        }
+    } else {
+        for key in chosen
+            .iter()
+            .map(String::as_str)
+            .chain(defaults.iter().copied())
         {
-            hotkey = key.into();
-            break;
+            if app
+                .global_shortcut()
+                .on_shortcut(key, |h, _, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle(h);
+                    }
+                })
+                .is_ok()
+            {
+                hotkey = key.into();
+                break;
+            }
         }
     }
     app.manage(Desktop {
@@ -1992,7 +2021,11 @@ fn startup(app: &AppHandle) -> Result<()> {
             })
             .build(app)?;
     }
-    reveal_widget(app);
+    if std::env::args().any(|a| a == "--console") {
+        show(app, "console", true);
+    } else {
+        reveal_widget(app);
+    }
     Ok(())
 }
 static STARTED: std::sync::LazyLock<std::time::Instant> =
@@ -2031,8 +2064,14 @@ pub fn run() {
             std::process::exit(2);
         }
     } else {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            reveal_widget(app)
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|a| a == "--toggle") {
+                toggle(app);
+            } else if args.iter().any(|a| a == "--console") {
+                show(app, "console", true);
+            } else {
+                reveal_widget(app);
+            }
         }));
     }
     let app = builder
