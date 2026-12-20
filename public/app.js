@@ -1584,7 +1584,7 @@ async function init() {
     if (action === 'controls' || action === 'task-controls')
       return widgetView === 'controls' ? compose() : showControls()
     if (action === 'model-controls') {
-      if (state.prefs.vessel === 'codex') return showCodexPicker()
+      if (widgetView === 'controls') return compose()
       setWidgetView('controls')
       $('#widget-planner').focus()
       return
