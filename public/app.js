@@ -27,6 +27,7 @@ import { voiceLine, reviseSpeech, finishSpeech } from './voice-receipts.js'
 import { consoleUI } from './console.js'
 import { renderMarkdown } from './markdown.js'
 import { codexModelLabel, codexModelPicker } from './chat-controls.js'
+import { applyTheme, startTheme } from './theme.js'
 
 const surfaces = { widget, overlay, confirm, console: consoleView }
 const rawSurface =
@@ -36,9 +37,11 @@ const rawSurface =
 const surface = Object.hasOwn(surfaces, rawSurface) ? rawSurface : 'console'
 const main = surface === 'console',
   floating = surface === 'widget'
+startTheme()
 document.body.dataset.surface = surface
 $('#app').innerHTML = surfaces[surface]()
 const send = (op, data = {}) => invoke('control', { op, data })
+if (!main && !floating) send('appearance').then(applyTheme, () => {})
 let noticeTimer,
   ui,
   state,
@@ -752,6 +755,7 @@ function renderSettings(data) {
     renderFeed()
   }
   state = { ...state, ...data }
+  applyTheme(data.appearance)
   const { prefs: p, keys: k, cost } = state
   if (floating) document.body.classList.toggle('native-glass', !!state.native_glass)
   if ('voice_active' in data) connected = !!data.voice_active
@@ -1134,6 +1138,7 @@ async function review(allow) {
   }
 }
 function event(kind, payload) {
+  if (kind === 'theme') return applyTheme(payload)
   if (surface === 'overlay') {
     if (kind === 'label' || kind === 'focus_target') {
       const isLabel = kind === 'label'

@@ -11,6 +11,7 @@ const services = {
   openai: 'OpenAI',
   compatible: 'Compatible API',
 }
+const themes = { system: 'Match system', light: 'Light', dark: 'Dark', omarchy: 'Omarchy theme' }
 const permissionNames = {
   accessibility: 'Accessibility',
   monitor: 'Input monitoring',
@@ -94,6 +95,7 @@ function form() {
         <div class="button-row"><button data-login="gws" type="button" class="soft" id="login-workspace" hidden>Sign in with Google ${icon('arrow-square-out')}</button><span class="hint" id="gws-note" hidden>Requests read access to Gmail and Calendar.</span></div>
       </div>
       ${bridgeForm()}
+      <div class="group"><h2>Appearance</h2><div class="field-grid"><label>Theme${select('theme', themes, 'Theme')}</label></div><p class="hint" id="theme-hint"></p></div>
       <div class="group"><h2>Local profile</h2><div class="field-grid">${field('display_name', 'Display name', 'Optional', 'maxlength="32"') + field('timezone', 'Time zone', 'local', 'maxlength="64"')}</div><p class="hint">Use local for the system time zone, or enter an IANA name such as Europe/London.</p></div><div class="group"><h2>Application</h2><div class="button-row"><button class="quiet" type="button" data-action="licenses">Interface licenses</button><button type="button" class="soft danger push" data-action="quit">Quit Hover</button></div></div>
     </div>
     </div><footer class="save-bar"><span class="hint" id="save-hint">Changes apply when you save.</span><div class="button-row"><button type="button" class="quiet" id="discard-settings" data-action="discard" hidden>Discard</button><button class="primary">Save settings ${icon('check')}</button></div></footer>
@@ -215,6 +217,10 @@ export function connections({ send, save, refresh, current, notify, protect }) {
         : name === 'monitor' && s.permissions.monitor_allowed
           ? 'Reconnecting'
           : 'Off'
+    const omarchy = s.appearance?.omarchy
+    $('#theme-hint').textContent = omarchy
+      ? `Omarchy theme follows ${omarchy.name} and updates when you switch themes.`
+      : 'Omarchy theme follows the active Omarchy palette when one is installed.'
     $('#repair-access').hidden =
       !s.can_reveal ||
       (s.permissions.accessibility && (s.permissions.monitor || s.permissions.monitor_allowed))

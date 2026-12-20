@@ -15,6 +15,16 @@ const contrast = (a, b) => {
 export async function sampleContrast(page) {
   const nodes = await page.evaluate(() => {
     const result = []
+    // Computed colours may be oklab() or color() values. Let a canvas convert them to sRGB.
+    const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    const srgb = (color) => {
+      paint.clearRect(0, 0, 1, 1)
+      paint.fillStyle = '#000'
+      paint.fillStyle = color
+      paint.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data
+      return [r, g, b, a / 255]
+    }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     function add(e, s, rects, style, placeholder = false) {
       if (
@@ -30,8 +40,7 @@ export async function sampleContrast(page) {
       let opacity = Number(style.opacity)
       for (let p = e.parentElement; p; p = p.parentElement) opacity *= Number(getComputedStyle(p).opacity)
       if (opacity < 0.1) return
-      const f = style.color.match(/[\d.]+/g)?.map(Number)
-      if (!f || f.length < 3) return
+      const f = srgb(style.color)
       opacity *= f[3] ?? 1
       const size = parseFloat(style.fontSize)
       const large = size >= 24 || (size >= 18.66 && parseInt(style.fontWeight) >= 700)

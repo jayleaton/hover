@@ -4,6 +4,12 @@ All notable changes to Hover are documented here.
 
 ## [Unreleased] - release hardening, 2026-12-19
 
+### Appearance
+- Connections → Integrations → Appearance offers Match system (the new default), Light, Dark and Omarchy theme.
+- Every interface colour now mixes nine roles named after Omarchy's `colors.toml`, so the light look is unchanged and the dark palette and Omarchy themes recolour the console, command bar, review card and overlay alike.
+- Omarchy theme reads the active palette from `~/.local/state/omarchy/current/theme/colors.toml` and follows `omarchy theme set` without a restart.
+- The UI audit takes `AUDIT_THEME=light|dark|omarchy`, and its contrast sampler now converts `oklab()` and `color()` text colours to sRGB.
+
 ### Honest platform status
 - Linux now builds and starts, with desktop control reported as unavailable. See `docs/LINUX.md`.
 - `platform::capabilities()` states what each operating system supports. The interface, error text, `reflexdesk doctor` and the README matrix all read it.
