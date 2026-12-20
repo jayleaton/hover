@@ -183,7 +183,8 @@ fn hyprland_pick_monitor<'a>(
 fn hyprland_plan_widget_resize(new_w: i32, new_h: i32, anchor: bool) -> Option<(String, i32, i32)> {
     let sock = hyprland_socket()?;
     let current = hyprland_find_widget(&sock)?;
-    let monitors: Vec<Value> = serde_json::from_str(&hyprland_request(&sock, "j/monitors")?).ok()?;
+    let monitors: Vec<Value> =
+        serde_json::from_str(&hyprland_request(&sock, "j/monitors")?).ok()?;
     let parsed: Vec<HyprMonitor> = monitors
         .into_iter()
         .filter_map(|m| {
