@@ -61,6 +61,210 @@ fn place(app: &AppHandle) -> WidgetPlace {
 fn wayland() -> bool {
     cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HyprMonitor {
+    id: i64,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    reserved: [i32; 4],
+    focused: bool,
+}
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HyprWidgetBox {
+    address: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    monitor: i64,
+}
+#[cfg(target_os = "linux")]
+fn compute_hypr_widget_target(
+    current: &HyprWidgetBox,
+    monitor: &HyprMonitor,
+    new_w: i32,
+    new_h: i32,
+    anchor: bool,
+) -> (i32, i32) {
+    let work_left = monitor.x + monitor.reserved[0];
+    let work_top = monitor.y + monitor.reserved[1];
+    let work_right = monitor.x + monitor.width - monitor.reserved[2];
+    let work_bottom = monitor.y + monitor.height - monitor.reserved[3];
+    let (raw_x, raw_y) = if anchor {
+        let work_w = (work_right - work_left).max(0);
+        let top_offset = (monitor.reserved[1] + 18).max(44);
+        (work_left + (work_w - new_w) / 2, monitor.y + top_offset)
+    } else {
+        // Keep the top-center fixed so expanding downward never pushes the
+        // floating widget upward onto an upper monitor.
+        let center_x = current.x + current.width / 2;
+        (center_x - new_w / 2, current.y)
+    };
+    let min_x = work_left + 8;
+    let max_x = (work_right - new_w - 8).max(min_x);
+    let min_y = work_top + 8;
+    let max_y = (work_bottom - new_h - 8).max(min_y);
+    (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
+}
+#[cfg(target_os = "linux")]
+fn hyprland_socket() -> Option<std::path::PathBuf> {
+    if !wayland() {
+        return None;
+    }
+    let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let mut path = std::path::PathBuf::from(runtime);
+    path.push("hypr");
+    path.push(sig);
+    path.push(".socket.sock");
+    Some(path)
+}
+#[cfg(target_os = "linux")]
+fn hyprland_request(sock: &std::path::Path, cmd: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(sock).ok()?;
+    let timeout = Some(Duration::from_millis(250));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    stream.write_all(cmd.as_bytes()).ok()?;
+    let _ = stream.shutdown(Shutdown::Write);
+    let mut out = String::new();
+    let _ = stream.read_to_string(&mut out);
+    Some(out)
+}
+#[cfg(target_os = "linux")]
+static HYPR_RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "linux")]
+fn hyprland_find_widget(sock: &std::path::Path) -> Option<HyprWidgetBox> {
+    let clients: Vec<Value> = serde_json::from_str(&hyprland_request(sock, "j/clients")?).ok()?;
+    let pid = std::process::id() as u64;
+    let client = clients.into_iter().find(|c| {
+        c["pid"].as_u64() == Some(pid)
+            && c["title"].as_str() == Some("Hover widget")
+            && c["mapped"].as_bool() == Some(true)
+            && c["hidden"].as_bool() != Some(true)
+    })?;
+    Some(HyprWidgetBox {
+        address: client["address"].as_str()?.to_string(),
+        x: client["at"][0].as_i64()? as i32,
+        y: client["at"][1].as_i64()? as i32,
+        width: client["size"][0].as_i64()? as i32,
+        height: client["size"][1].as_i64()? as i32,
+        monitor: client["monitor"].as_i64()?,
+    })
+}
+#[cfg(target_os = "linux")]
+fn hyprland_pick_monitor<'a>(
+    monitors: &'a [HyprMonitor],
+    current: &HyprWidgetBox,
+    anchor: bool,
+) -> Option<&'a HyprMonitor> {
+    if anchor {
+        return monitors
+            .iter()
+            .find(|m| m.focused)
+            .or_else(|| monitors.iter().find(|m| m.id == current.monitor));
+    }
+    let cx = current.x + current.width / 2;
+    let cy = current.y + current.height / 2;
+    monitors
+        .iter()
+        .find(|m| cx >= m.x && cx < m.x + m.width && cy >= m.y && cy < m.y + m.height)
+        .or_else(|| monitors.iter().find(|m| m.id == current.monitor))
+        .or_else(|| monitors.iter().find(|m| m.focused))
+}
+#[cfg(target_os = "linux")]
+fn hyprland_plan_widget_resize(new_w: i32, new_h: i32, anchor: bool) -> Option<(String, i32, i32)> {
+    let sock = hyprland_socket()?;
+    let current = hyprland_find_widget(&sock)?;
+    let monitors: Vec<Value> = serde_json::from_str(&hyprland_request(&sock, "j/monitors")?).ok()?;
+    let parsed: Vec<HyprMonitor> = monitors
+        .into_iter()
+        .filter_map(|m| {
+            let scale = m["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.);
+            let raw_w = m["width"].as_f64()? / scale;
+            let raw_h = m["height"].as_f64()? / scale;
+            let transform = m["transform"].as_i64().unwrap_or(0);
+            let (width, height) = if transform % 2 != 0 {
+                (raw_h.round() as i32, raw_w.round() as i32)
+            } else {
+                (raw_w.round() as i32, raw_h.round() as i32)
+            };
+            let r = m["reserved"].as_array()?;
+            Some(HyprMonitor {
+                id: m["id"].as_i64()?,
+                x: m["x"].as_i64()? as i32,
+                y: m["y"].as_i64()? as i32,
+                width,
+                height,
+                reserved: [
+                    r.first().and_then(Value::as_i64).unwrap_or(0) as i32,
+                    r.get(1).and_then(Value::as_i64).unwrap_or(0) as i32,
+                    r.get(2).and_then(Value::as_i64).unwrap_or(0) as i32,
+                    r.get(3).and_then(Value::as_i64).unwrap_or(0) as i32,
+                ],
+                focused: m["focused"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect();
+    let monitor = hyprland_pick_monitor(&parsed, &current, anchor)?;
+    let (target_x, target_y) = compute_hypr_widget_target(&current, monitor, new_w, new_h, anchor);
+    Some((current.address, target_x, target_y))
+}
+#[cfg(target_os = "linux")]
+fn hyprland_move_widget(sock: &std::path::Path, address: &str, x: i32, y: i32) {
+    if !address.starts_with("0x") || !address[2..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return;
+    }
+    let lua = format!(
+        "eval hl.dispatch(hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = \"address:{address}\" }}))"
+    );
+    if hyprland_request(sock, &lua).as_deref().map(str::trim) == Some("ok") {
+        return;
+    }
+    let legacy = format!("dispatch movewindowpixel exact {x} {y},address:{address}");
+    let _ = hyprland_request(sock, &legacy);
+}
+#[cfg(target_os = "linux")]
+fn hyprland_schedule_widget_anchor(
+    address: String,
+    target_x: i32,
+    target_y: i32,
+    target_w: i32,
+    target_h: i32,
+) {
+    let Some(sock) = hyprland_socket() else {
+        return;
+    };
+    let gen = HYPR_RESIZE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        // Wait for GTK3/Wayland to commit the new surface size to Hyprland before moving,
+        // so Hyprland never overrides our top-edge anchor with a center-anchored resize.
+        for _ in 0..32 {
+            if HYPR_RESIZE_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if let Some(cur) = hyprland_find_widget(&sock) {
+                if cur.address == address && cur.width == target_w && cur.height == target_h {
+                    if cur.x != target_x || cur.y != target_y {
+                        hyprland_move_widget(&sock, &address, target_x, target_y);
+                    }
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        if HYPR_RESIZE_GEN.load(Ordering::SeqCst) == gen {
+            hyprland_move_widget(&sock, &address, target_x, target_y);
+        }
+    });
+}
 fn move_widget(app: &AppHandle, x: f64, y: f64, done: bool) -> Result<()> {
     let w = app
         .get_webview_window("widget")
@@ -281,6 +485,8 @@ fn resize_widget(
     let (mut width, mut height) = widget_size(view, content_width)?;
     if view == "compose" {
         height = draft_height.unwrap_or(52).clamp(52, 208) as f64;
+    } else if view == "controls" {
+        height = draft_height.unwrap_or(232).clamp(232, 520) as f64;
     }
     let saved = place(app);
     if let Some(size) = saved.width {
@@ -354,13 +560,30 @@ fn resize_widget(
             .unwrap_or(1.);
         let size = LogicalSize::new(width, height).to_physical::<u32>(scale);
         if wayland() {
-            let _ = w.set_min_size(Some(size));
-            let _ = w.set_max_size(Some(size));
-        }
-        if prev != Some(size) {
-            w.set_size(size)?;
-        }
-        if !wayland() {
+            #[cfg(target_os = "linux")]
+            {
+                let new_w = width.round() as i32;
+                let new_h = height.round() as i32;
+                let hypr_plan = if prev != Some(size) || anchor {
+                    hyprland_plan_widget_resize(new_w, new_h, anchor)
+                } else {
+                    None
+                };
+                let _ = w.set_min_size(Some(LogicalSize::new(44., 42.)));
+                let _ = w.set_max_size(None::<LogicalSize<f64>>);
+                let _ = w.set_min_size(Some(size));
+                let _ = w.set_max_size(Some(size));
+                if prev != Some(size) {
+                    w.set_size(size)?;
+                }
+                if let Some((address, target_x, target_y)) = hypr_plan {
+                    hyprland_schedule_widget_anchor(address, target_x, target_y, new_w, new_h);
+                }
+            }
+        } else {
+            if prev != Some(size) {
+                w.set_size(size)?;
+            }
             if let (Some(screen), Some(pos), Some(prev)) = (screen, pos, prev) {
                 let area = screen.work_area();
                 let clamp = |n: i32, low: i32, span: u32, length: u32| {
@@ -2159,5 +2382,79 @@ mod profile_tests {
         assert!(super::profile_lock(first.path()).is_ok());
         assert!(super::profile_lock(first.path()).is_err());
         assert!(super::profile_lock(second.path()).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hypr_widget_resize_stays_top_anchored_below_upper_monitor() {
+        let dp1 = super::HyprMonitor {
+            id: 1,
+            x: 0,
+            y: 1080,
+            width: 3440,
+            height: 1440,
+            reserved: [0, 26, 0, 0],
+            focused: true,
+        };
+        let compose = super::HyprWidgetBox {
+            address: "0x1".into(),
+            x: 1508,
+            y: 1124,
+            width: 424,
+            height: 52,
+            monitor: 1,
+        };
+        // Expanding from compose (52) to controls (232) keeps top edge at 1124 instead of
+        // jumping upward onto HDMI-A-1 (y < 1080).
+        let (x, y) = super::compute_hypr_widget_target(&compose, &dp1, 472, 232, false);
+        assert_eq!((x, y), (1484, 1124));
+
+        // Growing further for the model dropdown keeps top edge pinned at 1124.
+        let controls = super::HyprWidgetBox {
+            x,
+            y,
+            width: 472,
+            height: 232,
+            ..compose.clone()
+        };
+        assert_eq!(
+            super::compute_hypr_widget_target(&controls, &dp1, 472, 492, false),
+            (1484, 1124)
+        );
+
+        // Collapsing back to compose restores exact top-center origin.
+        assert_eq!(
+            super::compute_hypr_widget_target(&controls, &dp1, 424, 52, false),
+            (1508, 1124)
+        );
+
+        // Near bottom edge clamps inside DP-1 without crossing above its top work area.
+        let near_bottom = super::HyprWidgetBox {
+            x: 1508,
+            y: 2350,
+            width: 424,
+            height: 52,
+            ..compose.clone()
+        };
+        let (_, clamped_y) = super::compute_hypr_widget_target(&near_bottom, &dp1, 472, 492, false);
+        assert_eq!(clamped_y, 1080 + 1440 - 492 - 8);
+
+        // Monitor selection uses physical center coordinates even if pinned client.monitor is stale.
+        let dp2 = super::HyprMonitor {
+            id: 2,
+            x: 3440,
+            y: 0,
+            width: 1440,
+            height: 2560,
+            reserved: [0, 26, 0, 0],
+            focused: false,
+        };
+        let moved = super::HyprWidgetBox {
+            monitor: 2,
+            ..compose
+        };
+        let monitors = [dp1, dp2];
+        let picked = super::hyprland_pick_monitor(&monitors, &moved, false).unwrap();
+        assert_eq!(picked.id, 1);
     }
 }

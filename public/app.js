@@ -27,6 +27,7 @@ import { voiceLine, reviseSpeech, finishSpeech } from './voice-receipts.js'
 import { consoleUI } from './console.js'
 import { renderMarkdown } from './markdown.js'
 import { codexModelLabel, codexModelPicker } from './chat-controls.js'
+import { installSelectMenus } from './select-menu.js'
 
 const surfaces = { widget, overlay, confirm, console: consoleView }
 const rawSurface =
@@ -39,6 +40,7 @@ const main = surface === 'console',
 document.body.dataset.surface = surface
 $('#app').innerHTML = surfaces[surface]()
 const send = (op, data = {}) => invoke('control', { op, data })
+let selectMenus = null
 let noticeTimer,
   ui,
   state,
@@ -160,6 +162,10 @@ function setWidgetView(next, native = false) {
   }
   const previous = widgetView
   widgetView = next
+  selectMenus?.close({ restore: false })
+  window.scrollTo(0, 0)
+  const root = $('#app')
+  if (root) root.scrollTop = 0
   const expanded = next === 'expanded'
   const controls = $('.instrument')
   const resting = next === 'rest' || next === 'pebble'
@@ -1396,6 +1402,22 @@ function event(kind, payload) {
   }
 }
 async function init() {
+  if (floating || main) {
+    selectMenus = installSelectMenus({
+      floating,
+      onOpen: ({ rect, desiredHeight }) => {
+        if (!floating || widgetView !== 'controls') return
+        const bottomMargin = 42
+        const height = Math.min(520, Math.max(232, Math.ceil(rect.bottom + 4 + desiredHeight + bottomMargin)))
+        send('resize_widget', { view: 'controls', height }).catch(() => {})
+        return { viewportHeight: height, bottomMargin }
+      },
+      onClose: ({ restore }) => {
+        if (!floating || !restore || widgetView !== 'controls') return
+        send('resize_widget', { view: 'controls' }).catch(() => {})
+      },
+    })
+  }
   if (main) ui = consoleUI({ send, notify, protect, ask, refresh, save, current: () => state })
   if (floating)
     voice = new Conversation(send, (msg, t) => {
@@ -1584,7 +1606,7 @@ async function init() {
     if (action === 'model-controls') {
       if (state.prefs.vessel === 'codex') return showCodexPicker()
       setWidgetView('controls')
-      $('#widget-planner').focus()
+      $('#widget-planner').focus({ preventScroll: true })
       return
     }
     if (action === 'codex-model') return showCodexPicker()
