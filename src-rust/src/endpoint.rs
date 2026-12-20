@@ -52,13 +52,11 @@ impl<'a> Target<'a> {
                 Some(k.need("anthropic")?),
                 false,
             ),
-            Vessel::Local => (
-                api_base(&p.local_url, true, p.local_protocol)?,
-                &p.local_model,
-                p.local_protocol,
-                None,
-                p.local_json,
-            ),
+            Vessel::Local => {
+                let base = api_base(&p.local_url, true, p.local_protocol)?;
+                let key = k.local_key(&base);
+                (base, &p.local_model, p.local_protocol, key, p.local_json)
+            }
             Vessel::Compatible => {
                 let base = api_base(&p.compatible_url, false, p.compatible_protocol)?;
                 let key = k.compatible_key(&base);
@@ -437,6 +435,35 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn a_saved_local_key_reaches_only_its_loopback_server() {
+        let client = crate::settings::http();
+        let mut p = Prefs {
+            vessel: Vessel::Local,
+            local_url: "http://127.0.0.1:8317/v1".into(),
+            ..Default::default()
+        };
+        let mut keys = Keys::default();
+        let bound = |k: &Keys, p: &Prefs| {
+            let t = Target::new(p, k).unwrap();
+            let req = t.authorize(client.get(&t.base)).build().unwrap();
+            req.headers()
+                .get("authorization")
+                .map(|v| v.to_str().unwrap().to_owned())
+        };
+        assert_eq!(bound(&keys, &p), None);
+        keys = Keys::with_local_key("http://127.0.0.1:8317/v1", "fixture-local");
+        assert_eq!(bound(&keys, &p).as_deref(), Some("Bearer fixture-local"));
+        p.local_url = "http://127.0.0.1:8318/v1".into();
+        assert_eq!(bound(&keys, &p), None);
+        p.local_url = "http://127.0.0.1:8317/v1".into();
+        p.local_protocol = Protocol::Messages;
+        let t = Target::new(&p, &keys).unwrap();
+        let req = t.authorize(client.get(&t.base)).build().unwrap();
+        assert_eq!(req.headers()["x-api-key"], "fixture-local");
+        p.vessel = Vessel::Compatible;
+        assert!(Target::new(&p, &keys).unwrap().key.is_none());
     }
     #[test]
     fn partial_refused_and_tool_responses_cannot_turn_into_actions() {

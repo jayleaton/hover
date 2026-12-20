@@ -126,6 +126,7 @@ pub enum Protocol {
 }
 
 pub const ROUTER_BASE: &str = "https://openrouter.ai/api/v1";
+pub const LOCAL_BASE: &str = "http://127.0.0.1:11434/v1";
 
 /// Normalize a pasted root or request URL before choosing its credential.
 pub fn api_base(raw: &str, local: bool, protocol: Protocol) -> Result<String> {
@@ -321,7 +322,7 @@ impl Default for Prefs {
             compatible_protocol: Protocol::Chat,
             local_json: true,
             compatible_json: true,
-            local_url: "http://127.0.0.1:11434/v1".into(),
+            local_url: LOCAL_BASE.into(),
             local_model: "qwen3:0.6b".into(),
             compatible_url: ROUTER_BASE.into(),
             compatible_model: "openai/gpt-4.1-mini".into(),
@@ -441,14 +442,17 @@ impl Prefs {
         Ok(())
     }
 }
-pub const SERVICES: [&str; 6] = [
+pub const SERVICES: [&str; 7] = [
     "google",
     "fish",
     "firecrawl",
     "anthropic",
     "openai",
     "compatible",
+    "local",
 ];
+/// Services whose key belongs to one saved API base, never to the service.
+const ENDPOINT_SCOPED: [&str; 2] = ["compatible", "local"];
 #[cfg(any(windows, target_os = "macos"))]
 const SERVICE: &str = "app.reflexdesk.desktop";
 #[cfg(target_os = "macos")]
@@ -608,6 +612,7 @@ fn load_home_env() -> HashMap<String, String> {
 pub struct Keys {
     values: Arc<HashMap<String, String>>,
     compatible_base: Arc<str>,
+    local_base: Arc<str>,
     sources: Arc<BTreeMap<&'static str, &'static str>>,
     pub redactor: Redactor,
     pub voice: String,
@@ -620,6 +625,7 @@ impl Default for Keys {
         Self {
             values: Arc::default(),
             compatible_base: Arc::from(ROUTER_BASE),
+            local_base: Arc::from(LOCAL_BASE),
             sources: Arc::default(),
             redactor: Default::default(),
             voice: String::new(),
@@ -641,19 +647,45 @@ pub fn env_flag(name: &str) -> bool {
     }
     load_home_env().get(name).is_some_and(|v| truthy(v))
 }
+/// The home file wins over the process, as it does for keys.
+fn env_value(name: &str) -> Option<String> {
+    load_home_env()
+        .get(name)
+        .cloned()
+        .or_else(|| std::env::var(name).ok())
+        .filter(|s| !s.trim().is_empty())
+}
+/// A server root means its v1 API for Chat, Responses and Messages. A native
+/// Ollama base can also bind an exact, explicitly entered root.
+fn binds(raw: &str, base: &str, local: bool) -> bool {
+    api_base(raw, local, Protocol::Chat).is_ok_and(|b| b == base)
+        || (raw.trim_end_matches('/') == base
+            && api_base(raw, local, Protocol::Ollama).is_ok_and(|b| b == base))
+}
 impl Keys {
+    /// Keys for a fresh profile. `LOCAL_BASE_URL` names the loopback server
+    /// already configured on this machine, such as a CLI proxy.
     pub fn load(use_vault: bool) -> Self {
-        Self::load_for(use_vault, ROUTER_BASE)
+        let local = env_value("LOCAL_BASE_URL")
+            .and_then(|s| api_base(&s, true, Protocol::Chat).ok())
+            .unwrap_or_else(|| LOCAL_BASE.into());
+        Self::load_for(use_vault, ROUTER_BASE, &local)
     }
-    fn endpoint_vault(base: &str) -> String {
+    fn endpoint_vault(scope: &str, base: &str) -> String {
         use sha2::{Digest, Sha256};
-        format!("compatible/{:x}", Sha256::digest(base.as_bytes()))
+        format!("{scope}/{:x}", Sha256::digest(base.as_bytes()))
+    }
+    fn bases(p: &Prefs) -> Result<(String, String)> {
+        Ok((
+            api_base(&p.compatible_url, false, p.compatible_protocol)?,
+            api_base(&p.local_url, true, p.local_protocol)?,
+        ))
     }
     pub fn for_prefs(use_vault: bool, p: &Prefs) -> Result<Self> {
-        let base = api_base(&p.compatible_url, false, p.compatible_protocol)?;
-        Ok(Self::load_for(use_vault, &base))
+        let (remote, local) = Self::bases(p)?;
+        Ok(Self::load_for(use_vault, &remote, &local))
     }
-    fn load_for(use_vault: bool, base: &str) -> Self {
+    fn load_for(use_vault: bool, base: &str, local_base: &str) -> Self {
         let mut env = load_home_env();
         let file_keys: std::collections::HashSet<_> = env.keys().cloned().collect();
         for (k, v) in std::env::vars_os() {
@@ -663,13 +695,12 @@ impl Keys {
         }
         let mut values = HashMap::new();
         let mut sources = BTreeMap::new();
-        let remote_match = env.get("COMPATIBLE_BASE_URL").is_some_and(|s| {
-            // A server root means its v1 API for Chat, Responses and Messages. A
-            // native Ollama base can also bind an exact, explicitly entered root.
-            api_base(s, false, Protocol::Chat).is_ok_and(|b| b == base)
-                || (s.trim_end_matches('/') == base
-                    && api_base(s, false, Protocol::Ollama).is_ok_and(|b| b == base))
-        });
+        let remote_match = env
+            .get("COMPATIBLE_BASE_URL")
+            .is_some_and(|s| binds(s, base, false));
+        let local_match = env
+            .get("LOCAL_BASE_URL")
+            .is_some_and(|s| binds(s, local_base, true));
         let mut hidden: Vec<_> = env
             .iter()
             .filter(|(k, _)| {
@@ -686,6 +717,7 @@ impl Keys {
             ("anthropic", &["ANTHROPIC_API_KEY"]),
             ("openai", &["OPENAI_API_KEY"]),
             ("compatible", &["COMPATIBLE_API_KEY"]),
+            ("local", &["LOCAL_API_KEY"]),
             ("openrouter", &["OPENROUTER_API_KEY"]),
             ("firecrawl", &["FIRECRAWL_API_KEY"]),
             ("claude", &["CLAUDE_CODE_OAUTH_TOKEN"]),
@@ -693,7 +725,9 @@ impl Keys {
             let stored = if use_vault && SERVICES.contains(&n) {
                 if n == "compatible" {
                     // Unscoped legacy keys require explicit re-entry for a specific endpoint.
-                    vault::get(&Self::endpoint_vault(base))
+                    vault::get(&Self::endpoint_vault(n, base))
+                } else if n == "local" {
+                    vault::get(&Self::endpoint_vault(n, local_base))
                 } else {
                     vault::get(n)
                 }
@@ -707,14 +741,18 @@ impl Keys {
             });
             let value = match (stored, candidate) {
                 (Some(v), _) => Some(("vault", v)),
-                (None, Some((key, v))) if n != "compatible" || remote_match => Some((
-                    if file_keys.contains(key) {
-                        "home"
-                    } else {
-                        "environment"
-                    },
-                    v.clone(),
-                )),
+                (None, Some((key, v)))
+                    if (n != "compatible" || remote_match) && (n != "local" || local_match) =>
+                {
+                    Some((
+                        if file_keys.contains(key) {
+                            "home"
+                        } else {
+                            "environment"
+                        },
+                        v.clone(),
+                    ))
+                }
                 _ => None,
             };
             if let Some((source, v)) = value {
@@ -732,6 +770,7 @@ impl Keys {
         Self {
             values: Arc::new(values),
             compatible_base: Arc::from(base),
+            local_base: Arc::from(local_base),
             sources: Arc::new(sources),
             voice,
             agent,
@@ -751,7 +790,26 @@ impl Keys {
         &self.sources
     }
     pub fn matches_endpoint(&self, p: &Prefs) -> Result<bool> {
-        Ok(*self.compatible_base == api_base(&p.compatible_url, false, p.compatible_protocol)?)
+        let (remote, local) = Self::bases(p)?;
+        Ok(*self.compatible_base == remote && *self.local_base == local)
+    }
+    #[cfg(test)]
+    pub fn with_local_key(base: &str, key: &str) -> Self {
+        Self {
+            local_base: Arc::from(base),
+            values: Arc::new(HashMap::from([("local".to_owned(), key.to_owned())])),
+            ..Default::default()
+        }
+    }
+    /// The loopback base these keys were loaded for.
+    pub fn local_base(&self) -> &str {
+        &self.local_base
+    }
+    /// A local server key is optional and only follows its own saved base.
+    pub fn local_key(&self, base: &str) -> Option<&str> {
+        (base == &*self.local_base)
+            .then(|| self.need("local").ok())
+            .flatten()
     }
     pub fn compatible_key(&self, base: &str) -> Option<&str> {
         (base == &*self.compatible_base)
@@ -774,8 +832,9 @@ impl Keys {
             SERVICES.contains(&n) && s.len() <= 2048 && !s.chars().any(char::is_whitespace),
             "Invalid credential"
         );
-        let key = if n == "compatible" {
-            Self::endpoint_vault(&api_base(&p.compatible_url, false, p.compatible_protocol)?)
+        let key = if ENDPOINT_SCOPED.contains(&n) {
+            let (remote, local) = Self::bases(p)?;
+            Self::endpoint_vault(n, if n == "local" { &local } else { &remote })
         } else {
             n.to_owned()
         };
@@ -819,7 +878,10 @@ pub fn load_prefs(dir: &Path, keys: &Keys) -> Prefs {
         .and_then(|s| serde_json::from_slice::<Prefs>(&s).ok())
         .filter(|p| p.validate().is_ok())
         .unwrap_or_else(|| {
-            let mut p = Prefs::default();
+            let mut p = Prefs {
+                local_url: keys.local_base().into(),
+                ..Default::default()
+            };
             if !keys.present("google") {
                 // Explicit API keys come first, then installed subscription
                 // CLIs, then a local model server. Hover never reads another
@@ -834,6 +896,10 @@ pub fn load_prefs(dir: &Path, keys: &Keys) -> Prefs {
                     p.compatible_protocol = Protocol::Chat;
                 } else if keys.present("compatible") {
                     p.vessel = Vessel::Compatible;
+                } else if keys.present("local") {
+                    // A key bound to LOCAL_BASE_URL is explicit setup, for
+                    // example a CLI proxy that reuses existing CLI sign-ins.
+                    p.vessel = Vessel::Local;
                 } else if keys.present("claude") {
                     p.claude_use_token = true;
                     p.vessel = Vessel::Claude;
@@ -949,8 +1015,60 @@ mod tests {
             "https://gateway.example.test:8443/work/v1",
         ] {
             assert!(k.compatible_key(changed).is_none());
-            assert_ne!(Keys::endpoint_vault(base), Keys::endpoint_vault(changed));
+            assert_ne!(
+                Keys::endpoint_vault("compatible", base),
+                Keys::endpoint_vault("compatible", changed)
+            );
         }
+    }
+    #[test]
+    fn local_server_keys_follow_only_their_own_loopback_base() {
+        let base = "http://127.0.0.1:8317/v1";
+        let mut values = HashMap::new();
+        values.insert("local".into(), "fixture-local".into());
+        let k = Keys {
+            local_base: Arc::from(base),
+            values: Arc::new(values),
+            ..Default::default()
+        };
+        assert_eq!(k.local_key(base), Some("fixture-local"));
+        assert!(k.compatible_key(base).is_none());
+        for changed in [
+            "http://127.0.0.1:8318/v1",
+            "http://127.0.0.1:8317/v2",
+            "http://localhost:8317/v1",
+            LOCAL_BASE,
+        ] {
+            assert!(k.local_key(changed).is_none());
+            assert_ne!(
+                Keys::endpoint_vault("local", base),
+                Keys::endpoint_vault("local", changed)
+            );
+        }
+        assert_ne!(
+            Keys::endpoint_vault("local", base),
+            Keys::endpoint_vault("compatible", base)
+        );
+        for (raw, bound) in [
+            ("http://127.0.0.1:8317", true),
+            ("http://127.0.0.1:8317/v1/", true),
+            ("http://127.0.0.1:8317/v1/chat/completions", true),
+            ("http://127.0.0.1:8318/v1", false),
+            ("https://proxy.example/v1", false),
+        ] {
+            assert_eq!(binds(raw, base, true), bound, "{raw}");
+        }
+        let p = Prefs {
+            local_url: "http://127.0.0.1:8317".into(),
+            ..Default::default()
+        };
+        assert!(Keys {
+            local_base: Arc::from(base),
+            ..Default::default()
+        }
+        .matches_endpoint(&p)
+        .unwrap());
+        assert!(!Keys::default().matches_endpoint(&p).unwrap());
     }
     #[test]
     fn old_preferences_gain_explicit_defaults_without_changing_selected_service() {
@@ -1028,12 +1146,14 @@ mod tests {
             ("openai", Vessel::Openai),
             ("anthropic", Vessel::Anthropic),
             ("openrouter", Vessel::Compatible),
+            ("local", Vessel::Local),
             ("claude", Vessel::Claude),
         ] {
             let mut values = HashMap::new();
             values.insert(service.into(), "test-key".into());
             let keys = Keys {
                 values: Arc::new(values),
+                local_base: Arc::from("http://127.0.0.1:8317/v1"),
                 ..Default::default()
             };
             let prefs = load_prefs(dir.path(), &keys);
@@ -1044,6 +1164,7 @@ mod tests {
             if service == "openrouter" {
                 assert_eq!(prefs.compatible_url, ROUTER_BASE);
             }
+            assert_eq!(prefs.local_url, "http://127.0.0.1:8317/v1");
         }
         let mut fish_only = HashMap::new();
         fish_only.insert("fish".into(), "test-fish".into());

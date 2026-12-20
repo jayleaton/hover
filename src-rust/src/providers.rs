@@ -103,6 +103,46 @@ pub fn executable(name: &str) -> Option<PathBuf> {
     }
     found
 }
+/// The only variables a vendor CLI inherits. No credential variable passes.
+const PASSED_ENV: [&str; 35] = [
+    "HOME",
+    "USER",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "ProgramFiles",
+    "COMSPEC",
+    "PATHEXT",
+    "USERDOMAIN",
+    "USERNAME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    // Linux command line tools keep their sign-in under these.
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    // A machine set up behind a network proxy keeps the CLIs working.
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "NODE_EXTRA_CA_CERTS",
+];
 pub fn cli(name: &str) -> Result<Command> {
     ensure!(
         matches!(name, "codex" | "claude" | "gws" | "gws-mail"),
@@ -114,35 +154,7 @@ pub fn cli(name: &str) -> Result<Command> {
     command.kill_on_drop(true).env_clear();
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    for n in [
-        "HOME",
-        "USER",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "SystemRoot",
-        "TEMP",
-        "TMP",
-        "TMPDIR",
-        "LANG",
-        "LC_ALL",
-        "ProgramFiles",
-        "COMSPEC",
-        "PATHEXT",
-        "USERDOMAIN",
-        "USERNAME",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        // Linux command line tools keep their sign-in under these.
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_RUNTIME_DIR",
-        "DBUS_SESSION_BUS_ADDRESS",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-    ] {
+    for n in PASSED_ENV {
         if let Some(v) = std::env::var_os(n) {
             command.env(n, v);
         }
@@ -969,6 +981,31 @@ mod tests {
         f.targets[1].label = "Insert".into();
         f.targets[1].editable = true;
         assert!(visible_buttons("Preview", &f).is_none());
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::PASSED_ENV;
+    #[test]
+    fn clis_keep_proxy_settings_but_never_credentials() {
+        for name in [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "NO_PROXY",
+            "NODE_EXTRA_CA_CERTS",
+        ] {
+            assert!(PASSED_ENV.contains(&name), "{name}");
+        }
+        for name in PASSED_ENV {
+            let upper = name.to_ascii_uppercase();
+            assert!(
+                !["KEY", "TOKEN", "SECRET", "PASSWORD", "ANTHROPIC", "OPENAI"]
+                    .iter()
+                    .any(|s| upper.contains(s)),
+                "{name}"
+            );
+        }
     }
 }
 

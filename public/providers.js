@@ -14,7 +14,7 @@ const descriptions = {
   claude: 'Uses your selected account through Claude Code.',
   openai: 'Uses the Responses API with storage disabled.',
   anthropic: 'Uses the Messages API with your Anthropic key.',
-  local: 'Use Ollama, LM Studio or another model server on this computer.',
+  local: 'Use Ollama, LM Studio, a CLI proxy or another OpenAI-style server on this computer. Add a key in API keys if the server asks for one.',
   compatible: 'This HTTPS endpoint receives your requests. Its key is tied to the saved API base.',
 }
 const accounts = ['codex', 'claude']
@@ -34,7 +34,7 @@ function endpoint(name) {
   return `<div id="${name === 'local' ? 'local' : 'remote'}-setup" class="server-setup" data-config="${name}" hidden>
     <div class="field-grid"><label>${local ? 'Loopback API address' : 'HTTPS API address'}<input id="${name}_url" spellcheck="false" autocomplete="off" maxlength="1024"></label>
     <label>Protocol${select(name + '_protocol', protocols, 'API protocol')}</label></div>
-    <div class="field-grid">${model(name, 'Enter a model ID')}<div class="server-actions">${local ? `<button type="button" class="quiet" data-preset="ollama">Ollama</button><button type="button" class="quiet" data-preset="studio">LM Studio</button>` : `<button type="button" class="quiet" data-preset="router">OpenRouter</button><button type="button" class="quiet" data-panel="keys" data-jump>API keys</button>`}</div></div>
+    <div class="field-grid">${model(name, 'Enter a model ID')}<div class="server-actions">${local ? `<button type="button" class="quiet" data-preset="ollama">Ollama</button><button type="button" class="quiet" data-preset="studio">LM Studio</button><button type="button" class="quiet" data-preset="cliproxy" title="Reuse CLI sign-ins through a local proxy">CLI proxy</button>` : `<button type="button" class="quiet" data-preset="router">OpenRouter</button><button type="button" class="quiet" data-panel="keys" data-jump>API keys</button>`}</div></div>
     ${sw(name + '_json', 'Request JSON mode', 'Turn off for servers that only accept plain prompts. Actions still require valid JSON.')}
   </div>`
 }
@@ -180,7 +180,7 @@ export function providerPanel({ current, send, notify, values, changed, probe, p
         : chosen === 'compatible'
           ? 'Custom endpoint'
           : 'API billing'
-    $('#planner-key').hidden = !['gemini', 'carbon', 'openai', 'anthropic'].includes(chosen)
+    $('#planner-key').hidden = !['gemini', 'carbon', 'openai', 'anthropic', 'local'].includes(chosen)
     const fast = chosen === 'codex' && $('#codex_preset').value !== 'standard'
     $('#codex_model').closest('label').hidden = fast
     $('#speed-hint').hidden = !fast
@@ -316,6 +316,7 @@ export function providerPanel({ current, send, notify, values, changed, probe, p
       const [url, protocol] = {
         ollama: ['http://127.0.0.1:11434', 'ollama'],
         studio: ['http://127.0.0.1:1234/v1', 'chat'],
+        cliproxy: ['http://127.0.0.1:8317/v1', 'chat'],
         router: ['https://openrouter.ai/api/v1', 'chat'],
       }[preset]
       $('#' + target + '_url').value = url

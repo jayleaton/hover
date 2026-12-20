@@ -22,6 +22,8 @@ All notable changes to Hover are documented here.
 - First-run defaults come from what is installed and configured: explicit `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` keys are selected automatically before falling back to CLIs or local models. The bar says "Set up a model" until one is ready.
 - Added **Incognito shield** mode (on by default in **Connections > Desktop access**): avoids reading text, controls, URLs, OCR or screenshots from Incognito, InPrivate or Private Browsing windows, including browser toolbar chrome detection for browsers like Safari and Chrome that omit "Incognito" or "Private" from titles. Password managers and password fields remain unconditionally blocked.
 - A text-only model that rejects a screenshot is asked again without it.
+- Local servers accept an optional API key, saved per loopback address or bound with `LOCAL_API_KEY` and `LOCAL_BASE_URL`. A **CLI proxy** preset (`http://127.0.0.1:8317/v1`) reuses existing CLI sign-ins through a local OpenAI-style proxy, and `reflexdesk doctor` reports one.
+- Codex and Claude CLIs keep the machine's network proxy settings.
 - Connect an MCP client offers an Antigravity CLI command.
 
 ### Voice and interface

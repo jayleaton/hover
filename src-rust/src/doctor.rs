@@ -7,8 +7,12 @@ use crate::{
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// CLIProxyAPI and similar proxies serve existing CLI sign-ins on this port.
+pub const CLI_PROXY: &str = "http://127.0.0.1:8317/v1";
+
 /// Local model servers answer on loopback only. A closed port fails fast.
-async fn local_server(url: &str) -> Value {
+/// A key goes only to the base it is bound to.
+async fn local_server(url: &str, key: Option<&str>) -> Value {
     let client = reqwest::Client::builder()
         .no_proxy()
         .connect_timeout(Duration::from_millis(400))
@@ -17,7 +21,11 @@ async fn local_server(url: &str) -> Value {
     let Ok(client) = client else {
         return json!({"reachable":false});
     };
-    match client.get(url).send().await {
+    let mut req = client.get(url);
+    if let Some(key) = key {
+        req = req.bearer_auth(key);
+    }
+    match req.send().await {
         Ok(reply) if reply.status().is_success() => {
             let body: Value = reply.json().await.unwrap_or_default();
             let models = body["models"]
@@ -25,6 +33,10 @@ async fn local_server(url: &str) -> Value {
                 .or_else(|| body["data"].as_array())
                 .map_or(0, Vec::len);
             json!({"reachable":true,"models":models})
+        }
+        // A CLI proxy or keyed server answers, but lists models only with its key.
+        Ok(reply) if matches!(reply.status().as_u16(), 401 | 403) => {
+            json!({"reachable":true,"key_required":true})
         }
         _ => json!({"reachable":false}),
     }
@@ -45,9 +57,11 @@ pub async fn report() -> Value {
             )
         })
         .collect();
-    let (ollama, lm_studio) = tokio::join!(
-        local_server("http://127.0.0.1:11434/api/tags"),
-        local_server("http://127.0.0.1:1234/v1/models")
+    let proxy_models = format!("{CLI_PROXY}/models");
+    let (ollama, lm_studio, cli_proxy) = tokio::join!(
+        local_server("http://127.0.0.1:11434/api/tags", None),
+        local_server("http://127.0.0.1:1234/v1/models", None),
+        local_server(&proxy_models, keys.local_key(CLI_PROXY))
     );
     let decision = if !supports.desktop_control {
         "unavailable: no desktop adapter on this operating system"
@@ -63,6 +77,7 @@ pub async fn report() -> Value {
     let mut keys_present = keys.status();
     keys_present.insert("openrouter", keys.present("openrouter"));
     keys_present.insert("claude", keys.present("claude"));
+    let local_url = &prefs.local_url;
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
@@ -78,8 +93,19 @@ pub async fn report() -> Value {
         "keys_present": keys_present,
         "key_sources": keys.sources(),
         "command_line_tools": clis,
-        "local_servers": {"ollama": ollama, "lm_studio": lm_studio},
+        "local_servers": {"ollama": ollama, "lm_studio": lm_studio, "cli_proxy": cli_proxy},
+        "local_url": local_url,
     })
+}
+
+fn server_line(server: &Value) -> String {
+    if server["reachable"] != true {
+        "not running".into()
+    } else if server["key_required"] == true {
+        "running, needs its key: set LOCAL_API_KEY and LOCAL_BASE_URL".into()
+    } else {
+        format!("running, {} models", server["models"])
+    }
 }
 
 fn line(label: &str, value: impl std::fmt::Display) {
@@ -186,16 +212,36 @@ pub fn run(args: &[String]) -> i32 {
             tools.join(", ")
         },
     );
-    for (label, key) in [("Ollama", "ollama"), ("LM Studio", "lm_studio")] {
-        let server = &report["local_servers"][key];
-        line(
-            label,
-            if server["reachable"] == true {
-                format!("running, {} models", server["models"])
-            } else {
-                "not running".into()
-            },
-        );
+    line(
+        "Local server",
+        report["local_url"].as_str().unwrap_or_default(),
+    );
+    for (label, key) in [
+        ("Ollama", "ollama"),
+        ("LM Studio", "lm_studio"),
+        ("CLI proxy", "cli_proxy"),
+    ] {
+        line(label, server_line(&report["local_servers"][key]));
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_keyed_server_is_reported_as_running_without_listing_models() {
+        assert_eq!(server_line(&json!({"reachable":false})), "not running");
+        assert_eq!(
+            server_line(&json!({"reachable":true,"models":3})),
+            "running, 3 models"
+        );
+        assert!(
+            server_line(&json!({"reachable":true,"key_required":true})).contains("LOCAL_API_KEY")
+        );
+        assert_eq!(
+            settings::api_base(CLI_PROXY, true, settings::Protocol::Chat).unwrap(),
+            CLI_PROXY
+        );
+    }
 }

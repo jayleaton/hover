@@ -44,7 +44,7 @@ impl Connections {
     }
     fn keys(&self, rt: &Runtime, p: &Prefs) -> Result<Keys> {
         let k = rt.secrets();
-        if p.vessel == Vessel::Compatible && !k.matches_endpoint(p)? {
+        if matches!(p.vessel, Vessel::Compatible | Vessel::Local) && !k.matches_endpoint(p)? {
             return Keys::for_prefs(self.vault, p);
         }
         Ok(k)

@@ -78,7 +78,11 @@ Use a preset or enter the API base and model. **List models** reads the server's
 | Anthropic Messages | `/messages` | `/models` | Base64 image source |
 | Ollama native | `/api/chat` | `/api/tags` | Image array |
 
-Try `http://127.0.0.1:11434` for native Ollama or `http://127.0.0.1:1234/v1` for an LM Studio chat endpoint. The model must already be installed. Use a vision-capable model before enabling images. For a remote server use HTTPS. Save a key after selecting the intended API base, or bind `COMPATIBLE_API_KEY` with `COMPATIBLE_BASE_URL`. Changing the server or API path does not transfer its saved key.
+Try `http://127.0.0.1:11434` for native Ollama, `http://127.0.0.1:1234/v1` for an LM Studio chat endpoint or `http://127.0.0.1:8317/v1` for a CLI proxy. The model must already be installed. Use a vision-capable model before enabling images. For a remote server use HTTPS. Save a key after selecting the intended API base, or bind `COMPATIBLE_API_KEY` with `COMPATIBLE_BASE_URL`. Changing the server or API path does not transfer its saved key.
+
+A local server key is optional. Use one for LM Studio, vLLM or llama.cpp started with an API key, or for a CLI proxy such as CLIProxyAPI that serves your existing Codex, Claude or Gemini CLI sign-ins as an OpenAI-style endpoint, so Hover needs no separate sign-in. Save it under **API keys > Local server** after saving the address, or bind `LOCAL_API_KEY` with `LOCAL_BASE_URL`. On a first run, a bound local key selects the Local model with that address. The key is only sent to that exact loopback address. `reflexdesk doctor` reports a CLI proxy on port 8317, including one that needs a key.
+
+Codex and Claude CLIs keep the network proxy settings of the machine (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS`). Hover still passes them no API keys.
 
 A successful connection check proves a short text exchange. To check tool compatibility, choose **Safety** with a harmless visible button and request `Click Preview`. A model can support chat and still fail to return a valid structured action. Check the Activity view before enabling YOLO.
 

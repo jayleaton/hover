@@ -7,7 +7,8 @@
 //! cargo run --example provider_check -- compatible <base url> <model>
 //!
 //! Keys come from the environment or ~/.env (OPENROUTER_API_KEY, or
-//! COMPATIBLE_BASE_URL with COMPATIBLE_API_KEY). A local server needs none.
+//! COMPATIBLE_BASE_URL with COMPATIBLE_API_KEY). A local server needs none,
+//! unless it asks for one: bind LOCAL_API_KEY with LOCAL_BASE_URL.
 use anyhow::{Context, Result};
 use reflexdesk::{
     providers,

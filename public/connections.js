@@ -10,7 +10,9 @@ const services = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   compatible: 'Compatible API',
+  local: 'Local server',
 }
+const bound = ['compatible', 'local']
 const permissionNames = {
   accessibility: 'Accessibility',
   monitor: 'Input monitoring',
@@ -206,7 +208,10 @@ export function connections({ send, save, refresh, current, notify, protect }) {
     for (const name in services)
       $('#key-' + name).textContent = s.keys[name] ? source[s.sources?.[name]] || 'Key available' : 'No key'
     $('#bound-key').textContent =
-      'Compatible API keys are bound to the saved address ' + s.prefs.compatible_url
+      'Compatible and local server keys are bound to their saved addresses: ' +
+      s.prefs.compatible_url +
+      ' and ' +
+      s.prefs.local_url
     if (s.router_key && !s.keys.compatible)
       $('#key-compatible').textContent = 'OpenRouter key · Default endpoint only'
     for (const name in permissionNames)
@@ -319,16 +324,16 @@ export function connections({ send, save, refresh, current, notify, protect }) {
   }
   function editKey(name) {
     if (
-      name === 'compatible' &&
-      ($('#compatible_url').value.trim() !== current().prefs.compatible_url ||
-        $('#compatible_protocol').value !== current().prefs.compatible_protocol)
+      bound.includes(name) &&
+      ($('#' + name + '_url').value.trim() !== current().prefs[name + '_url'] ||
+        $('#' + name + '_protocol').value !== current().prefs[name + '_protocol'])
     ) {
       notify('Save the endpoint before managing its key.', true)
       return
     }
     const expected = current().settings_id
     const dialog = $('#dialog')
-    dialog.innerHTML = `<form id="credential"><h2>${services[name]} key</h2><p class="hint">Use a separate key for each service. Your existing key stays hidden.</p>${name === 'compatible' ? '<p class="hint">For ' + safe(current().prefs.compatible_url) + '</p>' : ''}<input type="password" required autocomplete="off" maxlength="2048" placeholder="Paste key" aria-label="New API key"><div class="button-row"><button class="quiet danger" type="button" id="remove-key">Remove saved key</button><button type="button" class="soft push" id="cancel-key">Cancel</button><button class="primary">Save key</button></div></form>`
+    dialog.innerHTML = `<form id="credential"><h2>${services[name]} key</h2><p class="hint">Use a separate key for each service. Your existing key stays hidden.</p>${bound.includes(name) ? '<p class="hint">For ' + safe(current().prefs[name + '_url']) + '</p>' : ''}<input type="password" required autocomplete="off" maxlength="2048" placeholder="Paste key" aria-label="New API key"><div class="button-row"><button class="quiet danger" type="button" id="remove-key">Remove saved key</button><button type="button" class="soft push" id="cancel-key">Cancel</button><button class="primary">Save key</button></div></form>`
     const update = (value) =>
       protect(null, async () => {
         $('#credential input').value = ''

@@ -60,7 +60,7 @@ const fixtures = () => {
     },
     can_reveal: true,
     permissions: { accessibility: true, capture: true, microphone: false, monitor: true },
-    keys: { google: true, fish: true, firecrawl: true, anthropic: false, openai: false, compatible: false },
+    keys: { google: true, fish: true, firecrawl: true, anthropic: false, openai: false, compatible: false, local: false },
     mode: 'drive',
     settings_id: 'start',
     state: 'idle',
@@ -1016,6 +1016,9 @@ const run = async (engine) => {
         await page.selectOption('#planner', 'local')
         await click('[data-preset=studio]')
         assert.equal(await page.inputValue('#local_url'), 'http://127.0.0.1:1234/v1')
+        await click('[data-preset=cliproxy]')
+        assert.equal(await page.inputValue('#local_url'), 'http://127.0.0.1:8317/v1')
+        assert.equal(await page.inputValue('#local_protocol'), 'chat')
         await click('[data-preset=ollama]')
         assert.equal(await page.inputValue('#local_protocol'), 'ollama')
         await action('models')
