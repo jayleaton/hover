@@ -23,7 +23,7 @@ const limit = Number(flag('--timeout', 90)) * 1000
 const root = mkdtempSync(join(tmpdir(), 'hover-smoke-'))
 const receipt = join(root, 'receipt.json')
 const keep = ['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR',
-  'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'LANG', 'ProgramData',
+  'DISPLAY', 'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_RUNTIME_DIR', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'LANG', 'ProgramData',
   'ProgramFiles', 'ProgramFiles(x86)', 'windir', 'COMSPEC', 'PATHEXT', 'USERNAME', 'WEBVIEW2_USER_DATA_FOLDER']
 const env = Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]]))
 Object.assign(env, {

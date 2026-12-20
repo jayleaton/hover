@@ -5,8 +5,9 @@
 #   scripts/linux-container-check.sh
 #
 # It proves the Linux build compiles, its tests pass, and the interface starts
-# under a virtual display. It does not prove desktop control, which Linux does
-# not have yet, and it says nothing about a real Wayland or X11 session.
+# under a virtual display. It does not prove desktop control, which needs a
+# Hyprland session (see examples/linux_check.rs), and it says nothing about a
+# real Wayland or X11 session.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 docker run --rm \

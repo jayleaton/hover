@@ -532,7 +532,7 @@ fn browser(url: &str) -> Result<()> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        crate::platform::unsupported::open_browser(url)
+        crate::platform::open_browser(url)
     }
 }
 pub fn setup_guide(name: &str) -> Result<()> {

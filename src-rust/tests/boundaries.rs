@@ -31,13 +31,28 @@ fn missing_access_and_an_offline_monitor_have_different_recovery_steps() {
     assert!(!p.control_issue_on(&windows).contains("Accessibility"));
     assert!(p.control_issue_on(&windows).contains("input monitor"));
     let none = reflexdesk::platform::Capabilities {
-        platform: "linux",
+        platform: "freebsd",
         desktop_control: false,
         ..mac
     };
     assert!(p
         .control_issue_on(&none)
         .contains("not available on this operating system"));
+    let other_linux = reflexdesk::platform::Capabilities {
+        platform: "linux",
+        ..none
+    };
+    assert!(p.control_issue_on(&other_linux).contains("Hyprland"));
+    let hyprland = reflexdesk::platform::Capabilities {
+        platform: "linux",
+        ..mac
+    };
+    let mut linux = Permissions::default();
+    assert!(linux.control_issue_on(&hyprland).contains("accessibility"));
+    linux.accessibility = true;
+    assert!(linux.control_issue_on(&hyprland).contains("input monitor"));
+    linux.monitor = true;
+    assert!(linux.control_issue_on(&hyprland).contains("front"));
 }
 
 fn frame(label: &str) -> Frame {

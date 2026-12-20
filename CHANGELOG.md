@@ -4,8 +4,14 @@ All notable changes to Hover are documented here.
 
 ## [Unreleased] - release hardening, 2026-12-19
 
+### Linux desktop control on Hyprland
+- A Linux adapter reads the focused window over AT-SPI2, captures it with `grim`, and clicks, types, scrolls, drags and sends shortcuts through Wayland's virtual pointer and keyboard protocols. Hyprland's IPC supplies window positions, focus, the cursor and covering windows.
+- Takeover pauses on outside cursor movement and input bursts, and a double Escape stops a task on Hyprland 0.55 and later. Hover's own input does not count.
+- Other compositors and X11 report desktop control as unavailable with the next step in `reflexdesk doctor`, which now also prints the compositor, its protocols and the accessibility switch.
+- `examples/linux_check.rs` and `scripts/linux-fixture-window.py` check the adapter against a GTK fixture. See `docs/LINUX.md`.
+
 ### Honest platform status
-- Linux now builds and starts, with desktop control reported as unavailable. See `docs/LINUX.md`.
+- Linux now builds and starts. Desktop control is available on Hyprland and reported as unavailable elsewhere. See `docs/LINUX.md`.
 - `platform::capabilities()` states what each operating system supports. The interface, error text, `reflexdesk doctor` and the README matrix all read it.
 - Windows: capture no longer refuses every maximized or snapped window, hidden, cloaked and click-through windows are no longer treated as occluders, and a title change mid-scan is no longer a "different window". The global shortcut defaults to Ctrl+Alt+Space off macOS. Windows desktop control has still not been run on a real desktop.
 - CI gained an Ubuntu job, a pinned toolchain and a launch check on every system that passes only when the interface reports ready. Steps run under bash so a failing test can no longer pass on Windows.
