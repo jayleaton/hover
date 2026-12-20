@@ -34,6 +34,7 @@ All notable changes to Hover are documented here.
 - Added **Incognito shield** mode (on by default in **Connections > Desktop access**): avoids reading text, controls, URLs, OCR or screenshots from Incognito, InPrivate or Private Browsing windows, including browser toolbar chrome detection for browsers like Safari and Chrome that omit "Incognito" or "Private" from titles. Password managers and password fields remain unconditionally blocked.
 - A text-only model that rejects a screenshot is asked again without it.
 - Switch models from chat for Codex, Claude, OpenAI, Anthropic, local servers and compatible APIs. Device only allows local model changes.
+- A local model server can require a key. Hover sends it only to the saved loopback address, after an explicit **Test key** to that address with redirects off. Changing the address stops the key until it is tested again. `reflexdesk doctor` reports the saved address and whether a key was tested, without sending it. CLI environment and proxy forwarding are unchanged.
 - Connect an MCP client offers an Antigravity CLI command.
 
 ### Voice and interface

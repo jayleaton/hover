@@ -52,13 +52,12 @@ impl<'a> Target<'a> {
                 Some(k.need("anthropic")?),
                 false,
             ),
-            Vessel::Local => (
-                api_base(&p.local_url, true, p.local_protocol)?,
-                &p.local_model,
-                p.local_protocol,
-                None,
-                p.local_json,
-            ),
+            Vessel::Local => {
+                let base = api_base(&p.local_url, true, p.local_protocol)?;
+                // A key goes only to the tested base it is bound to.
+                let key = p.local_key_ready().and_then(|tested| k.local_key(&tested));
+                (base, &p.local_model, p.local_protocol, key, p.local_json)
+            }
             Vessel::Compatible => {
                 let base = api_base(&p.compatible_url, false, p.compatible_protocol)?;
                 let key = k.compatible_key(&base);
@@ -99,12 +98,56 @@ impl<'a> Target<'a> {
         }
         req
     }
-    pub async fn models(&self, http: &Client, k: &Keys) -> Result<Vec<String>> {
+    fn directory(&self) -> String {
         let path = match self.protocol {
             Protocol::Ollama => "api/tags",
             _ => "models",
         };
-        let req = self.authorize(self.client(http).get(format!("{}/{path}", self.base)));
+        format!("{}/{path}", self.base)
+    }
+    pub fn sends_key(&self) -> bool {
+        self.key.is_some()
+    }
+    /// The explicit local key test: one request to the saved loopback base,
+    /// with the key and no redirects. Only a direct success binds the key.
+    pub async fn test_local_key(base: &str, protocol: Protocol, key: &str) -> Result<()> {
+        let target = Target {
+            base: api_base(base, true, protocol)?,
+            protocol,
+            model: "",
+            key: Some(key),
+            local: true,
+            json_mode: false,
+        };
+        let reply = target
+            .authorize(LOOPBACK.get(target.directory()))
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Local server {}",
+                    if e.is_timeout() {
+                        "timed out"
+                    } else {
+                        "could not connect"
+                    }
+                )
+            })?;
+        let status = reply.status();
+        ensure!(
+            !status.is_redirection(),
+            "Local server redirected the key test. Hover sends a key only to the saved address."
+        );
+        ensure!(
+            !matches!(status.as_u16(), 401 | 403),
+            "Local server rejected this key"
+        );
+        ensure!(status.is_success(), "Local server returned {status}");
+        Ok(())
+    }
+    pub async fn models(&self, http: &Client, k: &Keys) -> Result<Vec<String>> {
+        let req = self.authorize(self.client(http).get(self.directory()));
         let data = request(req.timeout(Duration::from_secs(12)), "Model directory").await?;
         let items = data["data"]
             .as_array()
@@ -437,6 +480,39 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn a_local_key_reaches_only_its_tested_loopback_base() {
+        let client = crate::settings::http();
+        let base = "http://127.0.0.1:8317/v1";
+        let header = |p: &Prefs, k: &Keys| {
+            let t = Target::new(p, k).unwrap();
+            let req = t.authorize(client.get(&t.base)).build().unwrap();
+            let h = req.headers();
+            h.get("authorization")
+                .or_else(|| h.get("x-api-key"))
+                .map(|v| v.to_str().unwrap().to_owned())
+        };
+        let mut p = Prefs {
+            vessel: Vessel::Local,
+            local_url: base.into(),
+            ..Default::default()
+        };
+        let keys = Keys::with_local_key(base, "fixture-local");
+        assert_eq!(header(&p, &keys), None, "bound but untested");
+        p.local_key_base = base.into();
+        assert_eq!(header(&p, &keys).as_deref(), Some("Bearer fixture-local"));
+        assert_eq!(header(&p, &Keys::default()), None);
+        let elsewhere = Keys::with_local_key("http://127.0.0.1:8318/v1", "fixture-local");
+        assert_eq!(header(&p, &elsewhere), None, "key bound to another port");
+        p.local_url = "http://127.0.0.1:8318/v1".into();
+        assert_eq!(header(&p, &keys), None, "tested base differs");
+        assert_eq!(header(&p, &elsewhere), None, "tested base differs");
+        p.local_url = base.into();
+        p.local_protocol = Protocol::Messages;
+        assert_eq!(header(&p, &keys).as_deref(), Some("fixture-local"));
+        p.vessel = Vessel::Compatible;
+        assert!(Target::new(&p, &keys).unwrap().key.is_none());
     }
     #[test]
     fn partial_refused_and_tool_responses_cannot_turn_into_actions() {

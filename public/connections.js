@@ -10,6 +10,7 @@ const services = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   compatible: 'Compatible API',
+  local: 'Local server',
 }
 const themes = { system: 'Match system', light: 'Light', dark: 'Dark' }
 const permissionNames = {
@@ -211,6 +212,10 @@ export function connections({ send, save, refresh, current, notify, protect }) {
       'Compatible API keys are bound to the saved address ' + s.prefs.compatible_url
     if (s.router_key && !s.keys.compatible)
       $('#key-compatible').textContent = 'OpenRouter key · Default endpoint only'
+    if (s.keys.local)
+      $('#key-local').textContent = s.local_key_tested
+        ? 'Tested for ' + s.prefs.local_url
+        : (source[s.sources?.local] || 'Key available') + ' · Test it before use'
     for (const name in permissionNames)
       $('#permission-' + name).textContent = s.permissions[name]
         ? 'Available'
@@ -319,7 +324,36 @@ export function connections({ send, save, refresh, current, notify, protect }) {
       }),
     ])
   }
+  function editLocalKey() {
+    if (
+      $('#local_url').value.trim() !== current().prefs.local_url ||
+      $('#local_protocol').value !== current().prefs.local_protocol
+    ) {
+      notify('Save the local address before testing its key.', true)
+      return
+    }
+    const expected = current().settings_id
+    const dialog = $('#dialog')
+    dialog.innerHTML = `<form id="credential"><h2>Local server key</h2><p class="hint">For ${safe(current().prefs.local_url)} only. Hover tests the key against this address with redirects off, then sends it only there. Leave empty to test LOCAL_API_KEY.</p><input type="password" autocomplete="off" maxlength="2048" placeholder="Paste key" aria-label="Local server key"><div class="button-row"><button class="quiet danger" type="button" id="remove-key">Remove key</button><button type="button" class="soft push" id="cancel-key">Cancel</button><button class="primary">Test key</button></div></form>`
+    const update = (action, value = '') =>
+      protect(null, async () => {
+        $('#credential input').value = ''
+        dialog.close()
+        await send('local_key', { action, value, expected })
+        await refresh()
+        notify(action === 'test' ? 'Key tested for this address' : 'Local key removed')
+      })
+    $('#credential').onsubmit = (e) => {
+      e.preventDefault()
+      update('test', $('#credential input').value.trim())
+    }
+    $('#remove-key').onclick = () => update('forget')
+    $('#cancel-key').onclick = () => dialog.close()
+    dialog.onclose = () => dialog.replaceChildren()
+    dialog.showModal()
+  }
   function editKey(name) {
+    if (name === 'local') return editLocalKey()
     if (
       name === 'compatible' &&
       ($('#compatible_url').value.trim() !== current().prefs.compatible_url ||

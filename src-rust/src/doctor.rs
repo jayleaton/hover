@@ -8,9 +8,11 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 /// Local model servers answer on loopback only. A closed port fails fast.
-async fn local_server(url: &str) -> Value {
+/// A routine report never sends a saved key and never follows a redirect.
+pub async fn local_server(url: &str) -> Value {
     let client = reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_millis(400))
         .timeout(Duration::from_millis(1200))
         .build();
@@ -25,6 +27,9 @@ async fn local_server(url: &str) -> Value {
                 .or_else(|| body["data"].as_array())
                 .map_or(0, Vec::len);
             json!({"reachable":true,"models":models})
+        }
+        Ok(reply) if matches!(reply.status().as_u16(), 401 | 403) => {
+            json!({"reachable":true,"key_required":true})
         }
         _ => json!({"reachable":false}),
     }
@@ -45,9 +50,21 @@ pub async fn report() -> Value {
             )
         })
         .collect();
-    let (ollama, lm_studio) = tokio::join!(
+    let saved = settings::api_base(&prefs.local_url, true, prefs.local_protocol).map(|base| {
+        match prefs.local_protocol {
+            settings::Protocol::Ollama => format!("{base}/api/tags"),
+            _ => format!("{base}/models"),
+        }
+    });
+    let (ollama, lm_studio, saved_server) = tokio::join!(
         local_server("http://127.0.0.1:11434/api/tags"),
-        local_server("http://127.0.0.1:1234/v1/models")
+        local_server("http://127.0.0.1:1234/v1/models"),
+        async {
+            match &saved {
+                Ok(url) => local_server(url).await,
+                Err(_) => json!({"reachable":false}),
+            }
+        }
     );
     let decision = if !supports.desktop_control {
         "unavailable: no desktop adapter on this operating system"
@@ -79,7 +96,12 @@ pub async fn report() -> Value {
         "keys_present": keys_present,
         "key_sources": keys.sources(),
         "command_line_tools": clis,
-        "local_servers": {"ollama": ollama, "lm_studio": lm_studio},
+        "local_servers": {"ollama": ollama, "lm_studio": lm_studio, "saved": saved_server},
+        "local_url": prefs.local_url,
+        "local_key": {
+            "present": keys.present("local"),
+            "tested": prefs.local_key_ready().is_some(),
+        },
     });
     if cfg!(target_os = "linux") {
         report["display_session"] = json!(platform::linux_session());
@@ -202,16 +224,54 @@ pub fn run(args: &[String]) -> i32 {
             tools.join(", ")
         },
     );
-    for (label, key) in [("Ollama", "ollama"), ("LM Studio", "lm_studio")] {
-        let server = &report["local_servers"][key];
-        line(
-            label,
-            if server["reachable"] == true {
-                format!("running, {} models", server["models"])
-            } else {
-                "not running".into()
-            },
-        );
+    line(
+        "Local server",
+        report["local_url"].as_str().unwrap_or_default(),
+    );
+    for (label, key) in [
+        ("Saved address", "saved"),
+        ("Ollama", "ollama"),
+        ("LM Studio", "lm_studio"),
+    ] {
+        line(label, server_line(&report["local_servers"][key]));
     }
+    line("Local server key", key_line(&report["local_key"]));
     0
+}
+
+fn server_line(server: &Value) -> String {
+    if server["reachable"] != true {
+        "not running".into()
+    } else if server["key_required"] == true {
+        "running, needs its key".into()
+    } else {
+        format!("running, {} models", server["models"])
+    }
+}
+
+fn key_line(key: &Value) -> &'static str {
+    match (key["present"] == true, key["tested"] == true) {
+        (false, _) => "none",
+        (true, false) => "not tested: use Test key in Connections",
+        (true, true) => "tested for the saved address",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_keyed_server_is_running_but_its_key_is_never_used_by_the_report() {
+        assert_eq!(server_line(&json!({"reachable":false})), "not running");
+        assert_eq!(
+            server_line(&json!({"reachable":true,"models":3})),
+            "running, 3 models"
+        );
+        assert_eq!(
+            server_line(&json!({"reachable":true,"key_required":true})),
+            "running, needs its key"
+        );
+        assert_eq!(key_line(&json!({"present":false,"tested":true})), "none");
+        assert!(key_line(&json!({"present":true,"tested":false})).contains("Test key"));
+    }
 }

@@ -1438,7 +1438,7 @@ impl Runtime {
             }
             _ => "",
         };
-        json!({"prefs":p,"executor":p.executor(),"settings_id":signature(&p),"keys":k.status(),"sources":k.sources(),"router_key":k.present("openrouter"),"mode":*self.mode.lock().unwrap(),"state":self.lock.state(),
+        json!({"prefs":p,"executor":p.executor(),"settings_id":signature(&p),"keys":k.status(),"sources":k.sources(),"router_key":k.present("openrouter"),"local_key_tested":p.local_key_ready().is_some(),"mode":*self.mode.lock().unwrap(),"state":self.lock.state(),
                "permissions":self.device.permissions(),"cost":self.store.today().unwrap_or_default(),"claude_token":k.present("claude"),"needs":needs,"appearance":crate::theme::appearance(p.theme)})
     }
     pub async fn interruptible<T>(

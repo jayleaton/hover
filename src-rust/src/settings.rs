@@ -126,6 +126,7 @@ pub enum Protocol {
 }
 
 pub const ROUTER_BASE: &str = "https://openrouter.ai/api/v1";
+pub const LOCAL_BASE: &str = "http://127.0.0.1:11434/v1";
 
 /// Normalize a pasted root or request URL before choosing its credential.
 pub fn api_base(raw: &str, local: bool, protocol: Protocol) -> Result<String> {
@@ -282,6 +283,9 @@ pub struct Prefs {
     pub compatible_json: bool,
     pub local_url: String,
     pub local_model: String,
+    /// The loopback base whose key passed an explicit connection test. Only
+    /// the local key test sets it. Any other change of address clears it.
+    pub local_key_base: String,
     pub compatible_url: String,
     pub compatible_model: String,
     pub agent_id: String,
@@ -324,8 +328,9 @@ impl Default for Prefs {
             compatible_protocol: Protocol::Chat,
             local_json: true,
             compatible_json: true,
-            local_url: "http://127.0.0.1:11434/v1".into(),
+            local_url: LOCAL_BASE.into(),
             local_model: "qwen3:0.6b".into(),
+            local_key_base: String::new(),
             compatible_url: ROUTER_BASE.into(),
             compatible_model: "openai/gpt-4.1-mini".into(),
             agent_id: String::new(),
@@ -347,6 +352,11 @@ impl Default for Prefs {
     }
 }
 impl Prefs {
+    /// The saved local base, only when a key test passed against that exact base.
+    pub fn local_key_ready(&self) -> Option<String> {
+        let base = api_base(&self.local_url, true, self.local_protocol).ok()?;
+        (base == self.local_key_base).then_some(base)
+    }
     pub fn executor(&self) -> String {
         let (name, model) = match self.vessel {
             Vessel::Gemini => return "Gemini 4 Neon · Google API".into(),
@@ -415,6 +425,11 @@ impl Prefs {
         api_base(&self.local_url, true, self.local_protocol)?;
         api_base(&self.compatible_url, false, self.compatible_protocol)?;
         ensure!(
+            self.local_key_base.is_empty()
+                || api_base(&self.local_key_base, true, Protocol::Ollama).is_ok(),
+            "Invalid local server key binding"
+        );
+        ensure!(
             valid_profile(&self.claude_profile) && valid_profile(&self.codex_profile),
             "Profile names need lowercase letters, numbers, underscores or hyphens"
         );
@@ -466,13 +481,14 @@ impl Prefs {
         Ok(())
     }
 }
-pub const SERVICES: [&str; 6] = [
+pub const SERVICES: [&str; 7] = [
     "google",
     "fish",
     "firecrawl",
     "anthropic",
     "openai",
     "compatible",
+    "local",
 ];
 #[cfg(any(windows, target_os = "macos"))]
 const SERVICE: &str = "app.reflexdesk.desktop";
@@ -633,6 +649,7 @@ fn load_home_env() -> HashMap<String, String> {
 pub struct Keys {
     values: Arc<HashMap<String, String>>,
     compatible_base: Arc<str>,
+    local_base: Arc<str>,
     sources: Arc<BTreeMap<&'static str, &'static str>>,
     pub redactor: Redactor,
     pub voice: String,
@@ -645,6 +662,7 @@ impl Default for Keys {
         Self {
             values: Arc::default(),
             compatible_base: Arc::from(ROUTER_BASE),
+            local_base: Arc::from(LOCAL_BASE),
             sources: Arc::default(),
             redactor: Default::default(),
             voice: String::new(),
@@ -666,19 +684,32 @@ pub fn env_flag(name: &str) -> bool {
     }
     load_home_env().get(name).is_some_and(|v| truthy(v))
 }
+/// A server root means its v1 API for Chat, Responses and Messages. A native
+/// Ollama base can also bind an exact, explicitly entered root.
+fn binds(raw: &str, base: &str, local: bool) -> bool {
+    api_base(raw, local, Protocol::Chat).is_ok_and(|b| b == base)
+        || (raw.trim_end_matches('/') == base
+            && api_base(raw, local, Protocol::Ollama).is_ok_and(|b| b == base))
+}
 impl Keys {
     pub fn load(use_vault: bool) -> Self {
-        Self::load_for(use_vault, ROUTER_BASE)
+        Self::load_for(use_vault, ROUTER_BASE, LOCAL_BASE)
     }
-    fn endpoint_vault(base: &str) -> String {
+    fn endpoint_vault(scope: &str, base: &str) -> String {
         use sha2::{Digest, Sha256};
-        format!("compatible/{:x}", Sha256::digest(base.as_bytes()))
+        format!("{scope}/{:x}", Sha256::digest(base.as_bytes()))
+    }
+    fn bases(p: &Prefs) -> Result<(String, String)> {
+        Ok((
+            api_base(&p.compatible_url, false, p.compatible_protocol)?,
+            api_base(&p.local_url, true, p.local_protocol)?,
+        ))
     }
     pub fn for_prefs(use_vault: bool, p: &Prefs) -> Result<Self> {
-        let base = api_base(&p.compatible_url, false, p.compatible_protocol)?;
-        Ok(Self::load_for(use_vault, &base))
+        let (remote, local) = Self::bases(p)?;
+        Ok(Self::load_for(use_vault, &remote, &local))
     }
-    fn load_for(use_vault: bool, base: &str) -> Self {
+    fn load_for(use_vault: bool, base: &str, local_base: &str) -> Self {
         let mut env = load_home_env();
         let file_keys: std::collections::HashSet<_> = env.keys().cloned().collect();
         for (k, v) in std::env::vars_os() {
@@ -688,13 +719,13 @@ impl Keys {
         }
         let mut values = HashMap::new();
         let mut sources = BTreeMap::new();
-        let remote_match = env.get("COMPATIBLE_BASE_URL").is_some_and(|s| {
-            // A server root means its v1 API for Chat, Responses and Messages. A
-            // native Ollama base can also bind an exact, explicitly entered root.
-            api_base(s, false, Protocol::Chat).is_ok_and(|b| b == base)
-                || (s.trim_end_matches('/') == base
-                    && api_base(s, false, Protocol::Ollama).is_ok_and(|b| b == base))
-        });
+        let remote_match = env
+            .get("COMPATIBLE_BASE_URL")
+            .is_some_and(|s| binds(s, base, false));
+        // LOCAL_API_KEY belongs to the one loopback base LOCAL_BASE_URL names.
+        let local_match = env
+            .get("LOCAL_BASE_URL")
+            .is_some_and(|s| binds(s, local_base, true));
         let mut hidden: Vec<_> = env
             .iter()
             .filter(|(k, _)| {
@@ -711,6 +742,7 @@ impl Keys {
             ("anthropic", &["ANTHROPIC_API_KEY"]),
             ("openai", &["OPENAI_API_KEY"]),
             ("compatible", &["COMPATIBLE_API_KEY"]),
+            ("local", &["LOCAL_API_KEY"]),
             ("openrouter", &["OPENROUTER_API_KEY"]),
             ("firecrawl", &["FIRECRAWL_API_KEY"]),
             ("claude", &["CLAUDE_CODE_OAUTH_TOKEN"]),
@@ -718,7 +750,9 @@ impl Keys {
             let stored = if use_vault && SERVICES.contains(&n) {
                 if n == "compatible" {
                     // Unscoped legacy keys require explicit re-entry for a specific endpoint.
-                    vault::get(&Self::endpoint_vault(base))
+                    vault::get(&Self::endpoint_vault(n, base))
+                } else if n == "local" {
+                    vault::get(&Self::endpoint_vault(n, local_base))
                 } else {
                     vault::get(n)
                 }
@@ -732,14 +766,18 @@ impl Keys {
             });
             let value = match (stored, candidate) {
                 (Some(v), _) => Some(("vault", v)),
-                (None, Some((key, v))) if n != "compatible" || remote_match => Some((
-                    if file_keys.contains(key) {
-                        "home"
-                    } else {
-                        "environment"
-                    },
-                    v.clone(),
-                )),
+                (None, Some((key, v)))
+                    if (n != "compatible" || remote_match) && (n != "local" || local_match) =>
+                {
+                    Some((
+                        if file_keys.contains(key) {
+                            "home"
+                        } else {
+                            "environment"
+                        },
+                        v.clone(),
+                    ))
+                }
                 _ => None,
             };
             if let Some((source, v)) = value {
@@ -757,6 +795,7 @@ impl Keys {
         Self {
             values: Arc::new(values),
             compatible_base: Arc::from(base),
+            local_base: Arc::from(local_base),
             sources: Arc::new(sources),
             voice,
             agent,
@@ -776,7 +815,22 @@ impl Keys {
         &self.sources
     }
     pub fn matches_endpoint(&self, p: &Prefs) -> Result<bool> {
-        Ok(*self.compatible_base == api_base(&p.compatible_url, false, p.compatible_protocol)?)
+        let (remote, local) = Self::bases(p)?;
+        Ok(*self.compatible_base == remote && *self.local_base == local)
+    }
+    #[cfg(test)]
+    pub fn with_local_key(base: &str, key: &str) -> Self {
+        Self {
+            local_base: Arc::from(base),
+            values: Arc::new(HashMap::from([("local".to_owned(), key.to_owned())])),
+            ..Default::default()
+        }
+    }
+    /// A local server key only follows the base it was loaded for.
+    pub fn local_key(&self, base: &str) -> Option<&str> {
+        (base == &*self.local_base)
+            .then(|| self.need("local").ok())
+            .flatten()
     }
     pub fn compatible_key(&self, base: &str) -> Option<&str> {
         (base == &*self.compatible_base)
@@ -800,7 +854,14 @@ impl Keys {
             "Invalid credential"
         );
         let key = if n == "compatible" {
-            Self::endpoint_vault(&api_base(&p.compatible_url, false, p.compatible_protocol)?)
+            Self::endpoint_vault(n, &Self::bases(p)?.0)
+        } else if n == "local" {
+            // A local key reaches the store only after its connection test passed.
+            ensure!(
+                s.is_empty() || p.local_key_ready().is_some(),
+                "Test the local server key in Connections"
+            );
+            Self::endpoint_vault(n, &Self::bases(p)?.1)
         } else {
             n.to_owned()
         };
@@ -974,7 +1035,10 @@ mod tests {
             "https://gateway.example.test:8443/work/v1",
         ] {
             assert!(k.compatible_key(changed).is_none());
-            assert_ne!(Keys::endpoint_vault(base), Keys::endpoint_vault(changed));
+            assert_ne!(
+                Keys::endpoint_vault("compatible", base),
+                Keys::endpoint_vault("compatible", changed)
+            );
         }
     }
     #[test]
@@ -1014,6 +1078,56 @@ mod tests {
         assert!(p.set_model("gemini-other").is_err());
         p.vessel = Vessel::Claude;
         p.set_model("--dangerously-skip-permissions").unwrap();
+        assert!(p.validate().is_err());
+    }
+    #[test]
+    fn local_server_keys_follow_only_their_own_loopback_base() {
+        let base = "http://127.0.0.1:8317/v1";
+        let k = Keys::with_local_key(base, "fixture-local");
+        assert_eq!(k.local_key(base), Some("fixture-local"));
+        assert!(k.compatible_key(base).is_none());
+        for changed in [
+            "http://127.0.0.1:8318/v1",
+            "http://127.0.0.1:8317/v2",
+            "http://localhost:8317/v1",
+            "https://127.0.0.1:8317/v1",
+            LOCAL_BASE,
+        ] {
+            assert!(k.local_key(changed).is_none());
+            assert_ne!(
+                Keys::endpoint_vault("local", base),
+                Keys::endpoint_vault("local", changed)
+            );
+        }
+        assert_ne!(
+            Keys::endpoint_vault("local", base),
+            Keys::endpoint_vault("compatible", base)
+        );
+        for (raw, bound) in [
+            ("http://127.0.0.1:8317", true),
+            ("http://127.0.0.1:8317/v1/", true),
+            ("http://127.0.0.1:8317/v1/chat/completions", true),
+            ("http://127.0.0.1:8318/v1", false),
+            ("https://proxy.example/v1", false),
+        ] {
+            assert_eq!(binds(raw, base, true), bound, "{raw}");
+        }
+        let mut p = Prefs {
+            local_url: "http://127.0.0.1:8317".into(),
+            ..Default::default()
+        };
+        assert!(k.matches_endpoint(&p).unwrap());
+        assert!(!Keys::default().matches_endpoint(&p).unwrap());
+        // Only a test of this exact base marks it ready, and only then can a
+        // typed key reach the credential store.
+        assert_eq!(p.local_key_ready(), None);
+        let refused = Keys::save("local", "fixture-local", &p).err().unwrap();
+        assert!(refused.to_string().contains("Test the local server key"));
+        p.local_key_base = base.into();
+        assert_eq!(p.local_key_ready().as_deref(), Some(base));
+        p.local_url = "http://127.0.0.1:8318/v1".into();
+        assert_eq!(p.local_key_ready(), None);
+        p.local_key_base = "https://example.com/v1".into();
         assert!(p.validate().is_err());
     }
     #[test]

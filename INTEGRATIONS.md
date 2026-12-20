@@ -82,6 +82,8 @@ Use a preset or enter the API base and model. **List models** reads the server's
 
 Try `http://127.0.0.1:11434` for native Ollama or `http://127.0.0.1:1234/v1` for an LM Studio chat endpoint. The model must already be installed. Use a vision-capable model before enabling images. For a remote server use HTTPS. Save a key after selecting the intended API base, or bind `COMPATIBLE_API_KEY` with `COMPATIBLE_BASE_URL`. Changing the server or API path does not transfer its saved key.
 
+If a local server asks for a key, save the local address first, then open **API keys > Local server** and choose **Test key**. On Linux, or to use your environment file, bind `LOCAL_API_KEY` with `LOCAL_BASE_URL` and leave the field empty. The test makes one request to the saved address with redirects off. Hover sends the key only after the test passes, only to that address, and never follows a redirect with it. Changing the address, port or protocol stops the key until you test again. `reflexdesk doctor` never sends a saved key.
+
 A successful connection check proves a short text exchange. To check tool compatibility, choose **Safety** with a harmless visible button and request `Click Preview`. A model can support chat and still fail to return a valid structured action. Check the Activity view before enabling YOLO.
 
 ## Connect Gmail and Calendar

@@ -44,7 +44,7 @@ impl Connections {
     }
     fn keys(&self, rt: &Runtime, p: &Prefs) -> Result<Keys> {
         let k = rt.secrets();
-        if p.vessel == Vessel::Compatible && !k.matches_endpoint(p)? {
+        if matches!(p.vessel, Vessel::Compatible | Vessel::Local) && !k.matches_endpoint(p)? {
             return Keys::for_prefs(self.vault, p);
         }
         Ok(k)
@@ -57,7 +57,17 @@ impl Connections {
         );
         Ok(p)
     }
-    pub(crate) fn write(&self, rt: &Runtime, p: Prefs) -> Result<()> {
+    pub(crate) fn write(&self, rt: &Runtime, mut p: Prefs) -> Result<()> {
+        // Only the local key test binds a key to an address. Any other write
+        // keeps the binding while the address is unchanged, else drops it.
+        let tested = rt.preferences().local_key_base;
+        p.local_key_base = match settings::api_base(&p.local_url, true, p.local_protocol) {
+            Ok(base) if base == tested => base,
+            _ => String::new(),
+        };
+        self.commit(rt, p)
+    }
+    fn commit(&self, rt: &Runtime, p: Prefs) -> Result<()> {
         // Only the explicit mode control can change how actions are approved.
         ensure!(
             p.control_mode == rt.preferences().control_mode,
@@ -147,6 +157,10 @@ impl Connections {
                 let p = self.revision(rt, &data)?;
                 let next = if op == "key" {
                     ensure!(self.vault, "A credential store is required");
+                    ensure!(
+                        arg("name")? != "local",
+                        "Use Test key to save a local server key"
+                    );
                     Keys::save(arg("name")?, arg("value")?.trim(), &p)?
                 } else {
                     Keys::for_prefs(self.vault, &p)?
@@ -155,6 +169,48 @@ impl Connections {
                 self.invalidate_caches();
                 rt.clear_chat();
                 rt.event("settings", rt.snapshot());
+            }
+            "local_key" => {
+                // The explicit test runs against the saved address only. A
+                // draft cannot point a key at a different port.
+                let _guard = rt.edit()?;
+                let mut p = self.revision(rt, &data)?;
+                let base = settings::api_base(&p.local_url, true, p.local_protocol)?;
+                match arg("action")? {
+                    "test" => {
+                        let typed = data["value"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        let bound = Keys::for_prefs(self.vault, &p)?;
+                        let key = typed.or(bound.local_key(&base)).context(
+                            "Enter the server key, or set LOCAL_API_KEY with LOCAL_BASE_URL",
+                        )?;
+                        ensure!(
+                            key.len() <= 2048 && !key.chars().any(char::is_whitespace),
+                            "Invalid credential"
+                        );
+                        ensure!(
+                            typed.is_none() || self.vault,
+                            "A credential store is required. Set LOCAL_API_KEY with LOCAL_BASE_URL."
+                        );
+                        Target::test_local_key(&base, p.local_protocol, key).await?;
+                        p.local_key_base = base;
+                        if let Some(value) = typed {
+                            Keys::save("local", value, &p)?;
+                        }
+                    }
+                    "forget" => {
+                        if self.vault {
+                            Keys::save("local", "", &p)?;
+                        }
+                        p.local_key_base.clear();
+                    }
+                    _ => bail!("Unknown local key action"),
+                }
+                *rt.keys.write().unwrap() = Keys::for_prefs(self.vault, &p)?;
+                self.commit(rt, p)?;
+                rt.clear_chat();
             }
             "auth_status" => {
                 let p = self.draft(rt, &data)?;

@@ -1441,8 +1441,8 @@ impl Desktop {
             "ui_ack" => rt.ui.ack(arg(&data, "reqId")?, data["acked"] == true)?,
             "history" => return Ok(json!(rt.store.history()?)),
             "clear" => rt.store.clear_journal()?,
-            "prefs" | "key" | "reload_keys" | "auth_status" | "login" | "login_state"
-            | "login_control" | "setup_guide" | "list_models" | "test_provider" => {
+            "prefs" | "key" | "local_key" | "reload_keys" | "auth_status" | "login"
+            | "login_state" | "login_control" | "setup_guide" | "list_models" | "test_provider" => {
                 return self.connections.handle(rt, op, data).await
             }
             "list_voices" => return self.voice.voices(rt).await,
