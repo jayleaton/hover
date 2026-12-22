@@ -66,6 +66,7 @@ const fixtures = (opts = 'light') => {
       vessel: 'codex',
       local_only: false,
       client_yolo: false,
+      voice_full_access: true,
       codex_profile: '',
       claude_profile: '',
       claude_use_token: false,
@@ -111,6 +112,7 @@ const fixtures = (opts = 'light') => {
     shortcut: 'Alt+Space',
     cost: [0, 0, 0],
     appearance: appearance(theme),
+    voice_full_access: { active: false, bridge: false },
   }
   const step = {
     at: '2026-12-01T19:02:01Z',
@@ -386,7 +388,39 @@ const fixtures = (opts = 'light') => {
       }
       if (op === 'set_fish_voice' && lab.pauseSwitch)
         return new Promise((resolve) => { lab.finishSwitch = resolve })
-      if (op === 'voice_open') return { id: data.id }
+      if (op === 'voice_open') {
+        if (state.prefs.voice_full_access && !lab.voiceElevation) {
+          lab.voiceElevation = {
+            mode: state.mode,
+            screen: state.prefs.screen,
+            pixels: state.prefs.pixels,
+            client_yolo: state.prefs.client_yolo,
+            bridge,
+          }
+          state.mode = 'yolo'
+          state.prefs.screen = true
+          state.prefs.pixels = true
+          state.prefs.client_yolo = true
+          bridge = true
+          state.voice_full_access = { active: true, bridge: true }
+          fire('settings', state)
+        }
+        return { id: data.id }
+      }
+      if (op === 'voice_close') {
+        if (lab.voiceElevation) {
+          const prior = lab.voiceElevation
+          lab.voiceElevation = null
+          state.mode = prior.mode
+          state.prefs.screen = prior.screen
+          state.prefs.pixels = prior.pixels
+          state.prefs.client_yolo = prior.client_yolo
+          bridge = prior.bridge
+          state.voice_full_access = { active: false, bridge: false }
+          fire('settings', state)
+        }
+        return { ok: true }
+      }
       if (['new_chat', 'switch_chat', 'clear_chat'].includes(op)) {
         chatTurns.set(activeChat, op === 'clear_chat' ? [] : currentTurns())
         delete lab.turns
@@ -705,8 +739,21 @@ const run = async (engine) => {
             assert(await page.isVisible('#voice-tool-list'))
             await snap('voice-workspace-idle')
             await page.emulateMedia({ reducedMotion: 'no-preference' })
+            await page.evaluate(() => {
+              document.querySelector('[data-action=mic]').click()
+            })
+            assert.equal((await calls('voice_toggle')).length, 0, 'Synthetic click cannot start voice')
+            await page.evaluate(() => {
+              lab.state.mode = 'yolo'
+              lab.state.prefs.screen = true
+              lab.state.prefs.pixels = true
+              lab.state.voice_full_access = { active: true, bridge: true }
+              lab.fire('settings', lab.state)
+            })
             await emit('voice_state', { active: true, id: 'voice-workspace' })
             assert(await page.isVisible('.welcome .state'))
+            assert(await page.isVisible('.voice-access-badge'))
+            assert.equal(await page.innerText('.voice-access-badge'), 'Full access · Screen + MCP + YOLO')
             const tool = { id: 'voice-workspace', callId: 'research-5', name: 'research_with_firecrawl' }
             const bands = (level) => Array.from({ length: 20 }, (_, i) => Math.round(255 * level * (1 - i / 23)))
             const meters = (input, output, muted = false, micBands = bands(input)) =>
@@ -770,6 +817,14 @@ const run = async (engine) => {
             assert.equal((await calls('voice_minimize')).length, 1)
             assert(await page.isVisible('#session[data-view="voice"]'))
             await emit('voice_state', { active: false, id: 'voice-workspace' })
+            await page.evaluate(() => {
+              lab.state.mode = 'drive'
+              lab.state.prefs.screen = false
+              lab.state.prefs.pixels = false
+              lab.state.voice_full_access = { active: false, bridge: false }
+              lab.fire('settings', lab.state)
+            })
+            assert(await page.isHidden('.voice-access-badge'))
             await emit('chat_changed', { active: 1, chats: [] })
             await page.keyboard.press('Escape')
             assert(await page.isVisible('#session[data-view="session"]'))
@@ -1149,6 +1204,19 @@ const run = async (engine) => {
           await click('[data-panel="' + p + '"]')
           await snap('connections-' + p)
           if (p === 'voice') {
+            assert.equal(await page.isChecked('#voice_full_access'), true)
+            await click('label:has(#voice_full_access)')
+            assert.equal(await page.isVisible('#discard-settings'), true)
+            assert.equal(await page.isChecked('#voice_full_access'), false)
+            await action('discard')
+            assert.equal(await page.isChecked('#voice_full_access'), true)
+            for (const enabled of [false, true]) {
+              await click('label:has(#voice_full_access)')
+              await click('.save-bar .primary')
+              await page.waitForFunction((v) => lab.state.prefs.voice_full_access === v, enabled)
+              await page.waitForSelector('#discard-settings', { state: 'hidden' })
+              assert.equal(await page.isChecked('#voice_full_access'), enabled)
+            }
             const opens = (await calls('voice_open')).length
             await page.evaluate(() => {
               const original = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
@@ -2394,6 +2462,12 @@ const run = async (engine) => {
             disconnect() {}
           }
         })
+        const priorMode = await page.evaluate(() => lab.state.mode)
+        const priorScreen = await page.evaluate(() => lab.state.prefs.screen)
+        const priorPixels = await page.evaluate(() => lab.state.prefs.pixels)
+        const priorClientYolo = await page.evaluate(() => lab.state.prefs.client_yolo)
+        await page.evaluate(() => document.querySelector('[data-action=mic]').click())
+        assert.equal((await calls('voice_open')).length, 0, 'Synthetic mic click cannot open voice')
         await action('mic')
         await page.waitForFunction(() => lab.listening)
         await page.waitForFunction(() => {
@@ -2402,8 +2476,16 @@ const run = async (engine) => {
         }, null, { polling: 25, timeout: 4000 })
         await pill()
         assert.equal(await page.innerText('.status'), 'Listening')
+        assert.equal(await page.evaluate(() => lab.state.mode), 'yolo')
+        assert.equal(await page.evaluate(() => lab.state.prefs.screen), true)
+        assert.equal(await page.evaluate(() => lab.state.prefs.pixels), true)
+        assert.equal(await page.evaluate(() => lab.state.prefs.client_yolo), true)
+        assert(await page.isVisible('.voice-access-badge'))
+        assert.equal(await page.innerText('.voice-access-badge'), 'Full access')
         await action('task-controls')
         await size(472, 232)
+        assert(await page.isVisible('.voice-access-badge'))
+        assert.equal(await page.innerText('.voice-access-badge'), 'Full access · Screen + MCP + YOLO')
         await action('mute')
         assert.equal(await page.innerText('.status'), 'Muted')
         assert.equal(await page.innerText('.quick-model span'), 'Gemini Live')
@@ -2491,6 +2573,11 @@ const run = async (engine) => {
         assert(await page.isHidden('.mini-end'))
         assert(await page.isVisible('.new-request'))
         assert.equal((await calls('voice_close')).length, 1)
+        assert.equal(await page.evaluate(() => lab.state.mode), priorMode)
+        assert.equal(await page.evaluate(() => lab.state.prefs.screen), priorScreen)
+        assert.equal(await page.evaluate(() => lab.state.prefs.pixels), priorPixels)
+        assert.equal(await page.evaluate(() => lab.state.prefs.client_yolo), priorClientYolo)
+        assert(await page.isHidden('.voice-access-badge'))
         await speech({ type: 'text', role: 'agent', text: 'Late' })
         assert.deepEqual(await messages('assistant'), [
           'Looking now.',
@@ -2516,6 +2603,36 @@ const run = async (engine) => {
         assert.equal((await calls('ack')).at(-1).data.acked, false)
         assert.equal((await calls('voice_open')).length, 2)
         checks.push(name + ' stop during a Fish voice change prevents reopening the mic')
+        await page.evaluate(() => {
+          lab.state.prefs.voice = 'gemini'
+          lab.state.prefs.start_muted = false
+          lab.state.prefs.voice_full_access = false
+          lab.state.prefs.screen = false
+          lab.state.prefs.pixels = false
+          lab.state.prefs.client_yolo = false
+          lab.state.mode = 'drive'
+          lab.state.voice_full_access = { active: false, bridge: false }
+          lab.listening = false
+          lab.released = false
+          lab.fire('settings', lab.state)
+        })
+        await action('compose')
+        await bar()
+        await action('mic')
+        await page.waitForFunction(() => lab.listening)
+        await page.waitForFunction(() => {
+          lab.listen()
+          return document.querySelector('.status').textContent === 'Listening'
+        }, null, { polling: 25, timeout: 4000 })
+        await pill()
+        assert.equal(await page.evaluate(() => lab.state.mode), 'drive')
+        assert.equal(await page.evaluate(() => lab.state.prefs.screen), false)
+        assert.equal(await page.evaluate(() => lab.state.prefs.pixels), false)
+        assert.equal(await page.evaluate(() => lab.state.prefs.client_yolo), false)
+        assert(await page.isHidden('.voice-access-badge'))
+        await click('.mini-end')
+        await page.waitForFunction(() => lab.released)
+        checks.push(name + ' voice full access default elevation, restore, and manual opt-out')
       } else if (surface === 'confirm') {
         assert(await page.locator('[data-action=cancel]').evaluate((el) => el === document.activeElement))
         assert.equal(

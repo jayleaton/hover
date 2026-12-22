@@ -1354,6 +1354,18 @@ impl Chat {
     }
 }
 
+#[derive(Debug, Clone)]
+struct VoiceFullAccess {
+    prior_mode: Mode,
+    prior_screen: bool,
+    prior_pixels: bool,
+    prior_client_yolo: bool,
+    mode_overridden: bool,
+    screen_overridden: bool,
+    bridge_active: bool,
+    bridge_note: Option<String>,
+}
+
 pub struct Runtime {
     #[cfg(feature = "desktop")]
     catalog: std::sync::OnceLock<tauri::AppHandle>,
@@ -1370,6 +1382,7 @@ pub struct Runtime {
     pub prefs: RwLock<Prefs>,
     pub dir: PathBuf,
     pub mode: Mutex<Mode>,
+    voice_full_access: Mutex<Option<VoiceFullAccess>>,
     pub brain: Arc<dyn Brain>,
     pub sink: Sink,
     pending: Mutex<Option<Pending>>,
@@ -1407,6 +1420,7 @@ impl Runtime {
             connection: Default::default(),
             prefs: RwLock::new(prefs),
             mode: Mutex::new(Mode::DryRun),
+            voice_full_access: Mutex::new(None),
             brain,
             sink,
             pending: Mutex::new(None),
@@ -1442,22 +1456,152 @@ impl Runtime {
                 "Stop the active run before changing mode"
             );
             let mut saved = self.prefs.write().unwrap();
-            let mut next = saved.clone();
-            next.control_mode = mode;
+            let mut elevation = self.voice_full_access.lock().unwrap();
+            let base = Self::persisted_view(&saved, elevation.as_ref());
+            let mut persisted = base.clone();
+            persisted.control_mode = mode;
             if setup {
                 // The quick setup explicitly offers labels. Never enable
                 // screenshots, previews, microphone or OS grants here.
-                next.onboarded = true;
-                next.screen = true;
+                persisted.onboarded = true;
+                persisted.screen = true;
             }
-            if next != *saved {
-                crate::settings::save_prefs(&self.dir, &next, &self.secrets())?;
-                *saved = next;
+            if persisted != base {
+                crate::settings::save_prefs(&self.dir, &persisted, &self.secrets())?;
             }
+            if let Some(active) = elevation.as_mut() {
+                active.mode_overridden = true;
+                if setup {
+                    active.screen_overridden = true;
+                    active.prior_screen = true;
+                }
+            }
+            let mut next = persisted;
+            if let Some(active) = elevation.as_ref() {
+                if !active.screen_overridden {
+                    next.screen = true;
+                    next.pixels = true;
+                }
+                next.client_yolo = true;
+            }
+            *saved = next;
             *active_mode = mode;
         }
         self.event("settings", self.snapshot());
         Ok(())
+    }
+    fn persisted_view(saved: &Prefs, elevation: Option<&VoiceFullAccess>) -> Prefs {
+        let mut persisted = saved.clone();
+        if let Some(active) = elevation {
+            if !active.screen_overridden {
+                persisted.screen = active.prior_screen;
+                persisted.pixels = active.prior_pixels;
+            }
+            persisted.client_yolo = active.prior_client_yolo;
+        }
+        persisted
+    }
+    pub(crate) fn save_pref_while_active(
+        &self,
+        keys: &Keys,
+        mutate: impl FnOnce(&mut Prefs),
+    ) -> Result<()> {
+        let mut saved = self.prefs.write().unwrap();
+        let elevation = self.voice_full_access.lock().unwrap();
+        let mut persisted = Self::persisted_view(&saved, elevation.as_ref());
+        mutate(&mut persisted);
+        crate::settings::save_prefs(&self.dir, &persisted, keys)?;
+        let mut next = persisted;
+        if let Some(active) = elevation.as_ref() {
+            if !active.screen_overridden {
+                next.screen = true;
+                next.pixels = true;
+            }
+            next.client_yolo = true;
+        }
+        *saved = next;
+        Ok(())
+    }
+    pub(crate) fn begin_voice_full_access(
+        &self,
+        bridge_active: bool,
+        bridge_note: Option<String>,
+    ) -> bool {
+        {
+            let mut active_mode = self.mode.lock().unwrap();
+            let mut saved = self.prefs.write().unwrap();
+            if !saved.voice_full_access {
+                return false;
+            }
+            let mut elevation = self.voice_full_access.lock().unwrap();
+            if let Some(existing) = elevation.as_mut() {
+                existing.bridge_active = bridge_active;
+                existing.bridge_note = bridge_note.clone();
+            } else {
+                *elevation = Some(VoiceFullAccess {
+                    prior_mode: *active_mode,
+                    prior_screen: saved.screen,
+                    prior_pixels: saved.pixels,
+                    prior_client_yolo: saved.client_yolo,
+                    mode_overridden: false,
+                    screen_overridden: false,
+                    bridge_active,
+                    bridge_note: bridge_note.clone(),
+                });
+            }
+            saved.screen = true;
+            saved.pixels = true;
+            saved.client_yolo = true;
+            *active_mode = Mode::Yolo;
+        }
+        if !self.device.permissions().monitor {
+            let _ = self.device.monitor(self.lock.clone());
+        }
+        self.event("settings", self.snapshot());
+        if let Some(note) = bridge_note {
+            self.event("notice", json!({"message": note, "error": false}));
+        }
+        true
+    }
+    pub(crate) fn end_voice_full_access(&self) {
+        let restored = {
+            let mut active_mode = self.mode.lock().unwrap();
+            let mut saved = self.prefs.write().unwrap();
+            let mut elevation = self.voice_full_access.lock().unwrap();
+            let Some(prior) = elevation.take() else {
+                return;
+            };
+            if !prior.screen_overridden {
+                saved.screen = prior.prior_screen;
+                saved.pixels = prior.prior_pixels;
+            }
+            saved.client_yolo = prior.prior_client_yolo;
+            if !prior.mode_overridden {
+                *active_mode = prior.prior_mode;
+            }
+            true
+        };
+        if restored {
+            self.event("settings", self.snapshot());
+        }
+    }
+    pub(crate) fn set_voice_bridge_active(&self, active: bool) {
+        let changed = {
+            let mut elevation = self.voice_full_access.lock().unwrap();
+            if let Some(state) = elevation.as_mut() {
+                let prev = state.bridge_active;
+                state.bridge_active = active;
+                if active {
+                    state.bridge_note = None;
+                }
+                prev != active
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.event("settings", self.snapshot());
+        }
     }
     pub fn clear_chat(&self) {
         *self.chat.lock().unwrap() = Chat::default();
@@ -1494,8 +1638,21 @@ impl Runtime {
             }
             _ => "",
         };
+        let voice_full_access = self
+            .voice_full_access
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|state| {
+                json!({
+                    "active": true,
+                    "bridge": state.bridge_active,
+                    "note": state.bridge_note,
+                })
+            })
+            .unwrap_or_else(|| json!({"active": false, "bridge": false}));
         json!({"prefs":p,"settings_recovery":p.recovery,"executor":p.executor(),"settings_id":signature(&p),"keys":k.status(),"sources":k.sources(),"router_key":k.present("openrouter"),"local_key_tested":k.tested_local_key(&p).is_some(),"mode":*self.mode.lock().unwrap(),"state":self.lock.state(),
-               "permissions":self.device.permissions(),"cost":self.store.today().unwrap_or_default(),"claude_token":k.present("claude"),"needs":needs,"appearance":crate::theme::appearance(p.theme)})
+               "permissions":self.device.permissions(),"cost":self.store.today().unwrap_or_default(),"claude_token":k.present("claude"),"needs":needs,"appearance":crate::theme::appearance(p.theme),"voice_full_access":voice_full_access})
     }
     pub async fn interruptible<T>(
         &self,

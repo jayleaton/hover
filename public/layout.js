@@ -150,7 +150,7 @@ export function widget() {
   <div class="widget-strip lower">
     <span class="handle panel-only" data-grab title="Drag to move">${icon('dots-six-vertical')}</span>
     <button class="panel-only console-link" data-action="console" title="Open console" aria-label="Open console">${icon('squares-four')}<span>Console</span></button>
-    <div class="mini-status"><span class="live-service" hidden></span>${status}${voiceTime}<button class="summary-open" data-grab type="button" data-action="show-conversation" aria-label="Show conversation"></button></div>
+    <div class="mini-status"><span class="live-service" hidden></span>${status}${voiceTime}<span class="voice-access-badge" hidden></span><button class="summary-open" data-grab type="button" data-action="show-conversation" aria-label="Show conversation"></button></div>
     ${chatModel}
     ${wave}<button type="button" class="hold-talk" hidden aria-pressed="false" title="Hold to talk for up to 30 seconds. Release to mute.">Hold to talk</button><div class="compact-timing" hidden></div><button class="latency panel-only" type="button" title="View timing for this step" disabled><span>Ready</span><span class="segments" hidden></span></button>
     ${mute + button('toggle-feed', 'chat-circle-text', 'Toggle conversation and actions', 'panel-only feed-toggle') + button('desktop-access', 'monitor', 'Desktop setup', 'panel-only widget-access') + button('connections', 'plugs-connected', 'Connections', 'panel-only widget-connections') + button('minimize', 'caret-down', 'Minimize controls', 'panel-only') + button('hide', 'x', 'Hide controls', 'panel-only')}
@@ -216,7 +216,7 @@ function session() {
   return `<section class="page" id="session" aria-label="Current session">
   <div class="voice-stage">
     <div class="welcome">
-      <div class="state">${status}${voiceTime}</div>
+      <div class="state">${status}${voiceTime}<span class="voice-access-badge" hidden></span></div>
       <h1 id="session-name">Welcome.</h1>
       <h1 class="voice-room-title">Voice <em>session</em></h1>
       <button type="button" class="voice-screen-link screen-link" data-tab="connections" data-destination="permissions">${icon('monitor')}<span></span></button>

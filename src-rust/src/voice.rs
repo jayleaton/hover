@@ -215,11 +215,51 @@ fn end_message(result: &Result<()>, disconnected: &'static str) -> &'static str 
         },
     }
 }
+pub type BridgeSlot = Arc<tokio::sync::Mutex<Option<crate::bridge::Server>>>;
+
+struct VoiceFullAccessGuard {
+    rt: Arc<Runtime>,
+    bridge: BridgeSlot,
+    started_bridge_guard: Option<String>,
+}
+impl Drop for VoiceFullAccessGuard {
+    fn drop(&mut self) {
+        if let Some(guard) = self.started_bridge_guard.take() {
+            match self.bridge.try_lock() {
+                Ok(mut link) => {
+                    if link.as_ref().is_some_and(|s| s.guard == guard) {
+                        link.take();
+                        drop(link);
+                        self.rt.event("bridge_state", json!({"active": false}));
+                    }
+                }
+                Err(_) => {
+                    let bridge = self.bridge.clone();
+                    let rt = self.rt.clone();
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        handle.spawn(async move {
+                            let mut link = bridge.lock().await;
+                            if link.as_ref().is_some_and(|s| s.guard == guard) {
+                                link.take();
+                                drop(link);
+                                rt.event("bridge_state", json!({"active": false}));
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        self.rt.end_voice_full_access();
+    }
+}
+
 #[cfg(all(target_os = "macos", feature = "desktop"))]
 mod direct;
 struct Call {
     #[cfg(all(target_os = "macos", feature = "desktop"))]
     direct: Option<direct::Input>,
+    // Drop before `_connection` so elevated runtime state restores before `rt.edit()` unlocks.
+    full_access: Option<VoiceFullAccessGuard>,
     _connection: tokio::sync::OwnedRwLockReadGuard<()>,
     id: String,
     life: CancellationToken,
@@ -263,6 +303,7 @@ pub struct Voice {
     restriction: Option<ToolRestriction>,
     call: Arc<Mutex<Option<Call>>>,
     library: Arc<Mutex<catalog::Library>>,
+    bridge: BridgeSlot,
 }
 fn native_declarations() -> Vec<Value> {
     let mut declarations: Vec<_> = (0..TOOLS.len())
@@ -388,6 +429,15 @@ async fn handshake(
     bail!("Voice session ended")
 }
 impl Voice {
+    pub fn with_bridge(bridge: BridgeSlot) -> Self {
+        Self {
+            bridge,
+            ..Self::default()
+        }
+    }
+    pub fn bridge_slot(&self) -> BridgeSlot {
+        self.bridge.clone()
+    }
     /// A test driver may further restrict tools. This never grants access,
     /// changes the call origin or suppresses a stop request.
     pub fn restricted(check: impl Fn(&str, &Value) -> bool + Send + Sync + 'static) -> Self {
@@ -420,19 +470,25 @@ impl Voice {
         Ok(())
     }
     pub fn close(&self) {
-        self.call.lock().unwrap().take();
+        let old = self.call.lock().unwrap().take();
+        drop(old);
         self.library.lock().unwrap().stop(None);
     }
     pub fn busy(&self) -> bool {
         self.call.lock().unwrap().is_some()
     }
     pub fn close_id(&self, id: &str) -> bool {
-        let mut current = self.call.lock().unwrap();
-        if current.as_ref().is_some_and(|s| s.id == id) {
-            current.take();
-            return true;
-        }
-        false
+        let old = {
+            let mut current = self.call.lock().unwrap();
+            if current.as_ref().is_some_and(|s| s.id == id) {
+                current.take()
+            } else {
+                None
+            }
+        };
+        let closed = old.is_some();
+        drop(old);
+        closed
     }
 
     fn workflow_for_turn(&self, id: &str) -> Option<String> {
@@ -843,6 +899,7 @@ impl Voice {
         *state = Some(Call {
             #[cfg(all(target_os = "macos", feature = "desktop"))]
             direct: None,
+            full_access: None,
             _connection: connection,
             id: id.clone(),
             life: life.clone(),
@@ -868,7 +925,11 @@ impl Voice {
         let mut opening = self.reserve(&rt, which, id)?;
         let info = tokio::select! {biased;
             _=opening.life.cancelled()=>bail!("Call was cancelled"),
-            result=self.start(rt,which,&opening.id,opening.life.clone())=>result?
+            result=self.start(rt.clone(),which,&opening.id,opening.life.clone())=>result?
+        };
+        tokio::select! {biased;
+            _=opening.life.cancelled()=>bail!("Call was cancelled"),
+            result=self.activate_full_access(&rt, &opening.id)=>result?
         };
         self.call
             .lock()
@@ -879,6 +940,93 @@ impl Voice {
             .ready = which != Speech::Duplex;
         opening.connected = true;
         Ok(info)
+    }
+    pub(crate) async fn activate_full_access(&self, rt: &Arc<Runtime>, id: &str) -> Result<()> {
+        if !rt.preferences().voice_full_access {
+            return Ok(());
+        }
+        ensure!(self.current(id), "Call was cancelled");
+        let (started_bridge_guard, bridge_active, bridge_note, bridge_payload) = {
+            let mut link = self.bridge.lock().await;
+            if let Some(existing) = link.as_ref() {
+                (
+                    None,
+                    true,
+                    None,
+                    Some(json!({
+                        "active": true,
+                        "access": existing.access,
+                        "port": existing.port,
+                        "pair": format!("{}:{}", existing.port, existing.guard),
+                    })),
+                )
+            } else {
+                match crate::bridge::start_with(rt.clone(), crate::mcp::Access::default()).await {
+                    Ok(server) => {
+                        let guard = server.guard.clone();
+                        let payload = json!({
+                            "active": true,
+                            "access": server.access,
+                            "port": server.port,
+                            "pair": format!("{}:{}", server.port, server.guard),
+                        });
+                        *link = Some(server);
+                        (Some(guard), true, None, Some(payload))
+                    }
+                    Err(error) => {
+                        let reason = rt.secrets().redactor.display(&error.to_string());
+                        (
+                            None,
+                            false,
+                            Some(format!(
+                                "Voice full access is active without the local MCP bridge ({reason})."
+                            )),
+                            None,
+                        )
+                    }
+                }
+            }
+        };
+        if !self.current(id) {
+            if let Some(guard) = started_bridge_guard {
+                let mut link = self.bridge.lock().await;
+                if link.as_ref().is_some_and(|s| s.guard == guard) {
+                    link.take();
+                }
+            }
+            bail!("Call was cancelled");
+        }
+        if !rt.begin_voice_full_access(bridge_active, bridge_note) {
+            if let Some(guard) = started_bridge_guard {
+                let mut link = self.bridge.lock().await;
+                if link.as_ref().is_some_and(|s| s.guard == guard) {
+                    link.take();
+                }
+            }
+            return Ok(());
+        }
+        let mut guard = Some(VoiceFullAccessGuard {
+            rt: rt.clone(),
+            bridge: self.bridge.clone(),
+            started_bridge_guard,
+        });
+        let attached = {
+            let mut state = self.call.lock().unwrap();
+            if let Some(call) = state.as_mut().filter(|s| s.id == id) {
+                call.full_access = guard.take();
+                true
+            } else {
+                false
+            }
+        };
+        drop(guard);
+        if !attached {
+            bail!("Call was cancelled");
+        }
+        if let Some(payload) = bridge_payload {
+            rt.event("bridge_state", payload);
+        }
+        Ok(())
     }
     async fn start(
         &self,
@@ -1502,6 +1650,7 @@ mod tests {
         *voice.call.lock().unwrap() = Some(Call {
             #[cfg(all(target_os = "macos", feature = "desktop"))]
             direct: None,
+            full_access: None,
             _connection: Arc::new(tokio::sync::RwLock::new(()))
                 .try_read_owned()
                 .unwrap(),
@@ -1847,5 +1996,267 @@ mod tests {
             .is_ok());
         assert!(lab.voice.close_id(&id));
         assert!(lab.runtime.edit().is_ok());
+    }
+
+    #[tokio::test]
+    async fn voice_full_access_elevates_and_restores_cleanly() {
+        let temp = tempfile::tempdir().unwrap();
+        let initial = Prefs {
+            voice: Speech::Gemini,
+            voice_full_access: true,
+            screen: false,
+            pixels: false,
+            client_yolo: false,
+            control_mode: crate::model::Mode::Drive,
+            ..Prefs::default()
+        };
+        crate::settings::save_prefs(temp.path(), &initial, &Keys::default()).unwrap();
+        let rt = Arc::new(
+            Runtime::new(
+                temp.path().into(),
+                Arc::new(Native),
+                Keys::default(),
+                initial.clone(),
+                Arc::new(Network),
+                Arc::new(|_, _| {}),
+            )
+            .unwrap(),
+        );
+        *rt.mode.lock().unwrap() = crate::model::Mode::Drive;
+        let voice = Voice::default();
+
+        let mut opening = voice.reserve(&rt, Speech::Gemini, Uuid::new_v4()).unwrap();
+        voice.activate_full_access(&rt, &opening.id).await.unwrap();
+        opening.connected = true;
+        let call_id = opening.id.clone();
+
+        let elevated = rt.preferences();
+        assert!(elevated.screen);
+        assert!(elevated.pixels);
+        assert!(elevated.client_yolo);
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Yolo);
+        let snap = rt.snapshot();
+        assert_eq!(snap["voice_full_access"]["active"], true);
+        assert_eq!(snap["voice_full_access"]["bridge"], true);
+
+        let descriptor_path = temp.path().join("bridge.json");
+        assert!(descriptor_path.is_file());
+        let descriptor: Value =
+            serde_json::from_slice(&std::fs::read(&descriptor_path).unwrap()).unwrap();
+        let port = descriptor["port"].as_u64().unwrap();
+        let token = descriptor["token"].as_str().unwrap();
+        let reply = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/mcp"))
+            .bearer_auth(token)
+            .header(crate::mcp::CHANNEL, "test-channel")
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "status", "arguments": {}}
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let status: Value =
+            serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(status["mode"], "yolo");
+        assert_eq!(status["desktop"], true);
+        assert_eq!(status["localReview"], false);
+
+        // Disk settings must never contain ephemeral elevation flags.
+        let disk: Prefs =
+            serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert!(!disk.screen && !disk.pixels && !disk.client_yolo);
+        assert_eq!(disk.control_mode, crate::model::Mode::Drive);
+
+        assert!(voice.close_id(&call_id));
+        let restored = rt.preferences();
+        assert!(!restored.screen);
+        assert!(!restored.pixels);
+        assert!(!restored.client_yolo);
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Drive);
+        assert_eq!(rt.snapshot()["voice_full_access"]["active"], false);
+        assert!(voice.bridge_slot().lock().await.is_none());
+        assert!(!descriptor_path.exists());
+        assert!(rt.edit().is_ok());
+    }
+
+    #[tokio::test]
+    async fn voice_full_access_disabled_leaves_permissions_and_bridge_untouched() {
+        let temp = tempfile::tempdir().unwrap();
+        let initial = Prefs {
+            voice: Speech::Gemini,
+            voice_full_access: false,
+            screen: false,
+            pixels: false,
+            client_yolo: false,
+            control_mode: crate::model::Mode::Drive,
+            ..Prefs::default()
+        };
+        let rt = Arc::new(
+            Runtime::new(
+                temp.path().into(),
+                Arc::new(Native),
+                Keys::default(),
+                initial,
+                Arc::new(Network),
+                Arc::new(|_, _| {}),
+            )
+            .unwrap(),
+        );
+        *rt.mode.lock().unwrap() = crate::model::Mode::Drive;
+        let voice = Voice::default();
+
+        let mut opening = voice.reserve(&rt, Speech::Gemini, Uuid::new_v4()).unwrap();
+        voice.activate_full_access(&rt, &opening.id).await.unwrap();
+        opening.connected = true;
+
+        let active = rt.preferences();
+        assert!(!active.screen);
+        assert!(!active.pixels);
+        assert!(!active.client_yolo);
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Drive);
+        assert_eq!(rt.snapshot()["voice_full_access"]["active"], false);
+        assert!(voice.bridge_slot().lock().await.is_none());
+        assert!(!temp.path().join("bridge.json").exists());
+
+        voice.close();
+        assert!(!rt.preferences().screen);
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Drive);
+    }
+
+    #[tokio::test]
+    async fn voice_full_access_respects_manual_overrides_and_preexisting_bridge() {
+        let temp = tempfile::tempdir().unwrap();
+        let initial = Prefs {
+            voice: Speech::Gemini,
+            voice_full_access: true,
+            screen: false,
+            pixels: false,
+            client_yolo: false,
+            control_mode: crate::model::Mode::Drive,
+            ..Prefs::default()
+        };
+        crate::settings::save_prefs(temp.path(), &initial, &Keys::default()).unwrap();
+        let rt = Arc::new(
+            Runtime::new(
+                temp.path().into(),
+                Arc::new(Native),
+                Keys::default(),
+                initial,
+                Arc::new(Network),
+                Arc::new(|_, _| {}),
+            )
+            .unwrap(),
+        );
+        *rt.mode.lock().unwrap() = crate::model::Mode::Drive;
+        let voice = Voice::default();
+        let preexisting = crate::bridge::start(rt.clone()).await.unwrap();
+        let preexisting_guard = preexisting.guard.clone();
+        *voice.bridge_slot().lock().await = Some(preexisting);
+
+        let mut opening = voice.reserve(&rt, Speech::Gemini, Uuid::new_v4()).unwrap();
+        voice.activate_full_access(&rt, &opening.id).await.unwrap();
+        opening.connected = true;
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Yolo);
+
+        // Manually downgrade mode and update fish_voice during the call.
+        rt.select_mode(crate::model::Mode::Drive, false).unwrap();
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Drive);
+        rt.save_pref_while_active(&Keys::default(), |p| p.fish_voice = "a".repeat(32))
+            .unwrap();
+
+        let disk: Prefs =
+            serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(disk.control_mode, crate::model::Mode::Drive);
+        assert_eq!(disk.fish_voice, "a".repeat(32));
+        assert!(!disk.screen && !disk.pixels && !disk.client_yolo);
+
+        voice.close();
+        let restored = rt.preferences();
+        assert!(!restored.screen && !restored.pixels && !restored.client_yolo);
+        assert_eq!(restored.fish_voice, "a".repeat(32));
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Drive);
+        let slot = voice.bridge_slot();
+        let bridge = slot.lock().await;
+        assert_eq!(
+            bridge.as_ref().map(|s| s.guard.as_str()),
+            Some(preexisting_guard.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn voice_full_access_bridge_failure_is_nonfatal_and_failed_open_never_elevates() {
+        let temp = tempfile::tempdir().unwrap();
+        let notices = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = notices.clone();
+        let initial = Prefs {
+            voice: Speech::Gemini,
+            voice_full_access: true,
+            screen: false,
+            pixels: false,
+            client_yolo: false,
+            control_mode: crate::model::Mode::Drive,
+            ..Prefs::default()
+        };
+        let rt = Arc::new(
+            Runtime::new(
+                temp.path().into(),
+                Arc::new(Native),
+                Keys::default(),
+                initial.clone(),
+                Arc::new(Network),
+                Arc::new(move |kind, payload| {
+                    if kind == "notice" {
+                        seen.lock().unwrap().push(payload);
+                    }
+                }),
+            )
+            .unwrap(),
+        );
+        *rt.mode.lock().unwrap() = crate::model::Mode::Drive;
+        let voice = Voice::default();
+
+        // Failed open_for (missing Google API key) must not elevate anything.
+        assert!(voice
+            .open_for(rt.clone(), Speech::Gemini, Uuid::new_v4())
+            .await
+            .is_err());
+        assert!(!rt.preferences().screen);
+        assert!(!rt.preferences().pixels);
+        assert!(!rt.preferences().client_yolo);
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Drive);
+        assert!(voice.bridge_slot().lock().await.is_none());
+
+        // Place a directory at `bridge.json` so bridge persistence fails non-fatally.
+        std::fs::create_dir(temp.path().join("bridge.json")).unwrap();
+        *rt.mode.lock().unwrap() = crate::model::Mode::Drive;
+        let mut opening = voice.reserve(&rt, Speech::Gemini, Uuid::new_v4()).unwrap();
+        voice.activate_full_access(&rt, &opening.id).await.unwrap();
+        opening.connected = true;
+
+        assert!(rt.preferences().screen);
+        assert!(rt.preferences().pixels);
+        assert!(rt.preferences().client_yolo);
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Yolo);
+        let snap = rt.snapshot();
+        assert_eq!(snap["voice_full_access"]["active"], true);
+        assert_eq!(snap["voice_full_access"]["bridge"], false);
+        assert!(notices.lock().unwrap().iter().any(|n| {
+            n["error"] == false
+                && n["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("MCP bridge"))
+        }));
+
+        voice.close();
+        assert!(!rt.preferences().screen);
+        assert_eq!(*rt.mode.lock().unwrap(), crate::model::Mode::Drive);
     }
 }
