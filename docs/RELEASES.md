@@ -44,6 +44,14 @@ Stop if the file or publisher differs from the release notes. Keep system securi
 3. For a new version, required signing jobs must succeed. The publisher verifies package hashes, creates attestations and uploads only the DMG, x64 and ARM64 installers and SHA256SUMS to a draft. It checks the uploaded digests and main revision before publication. Stable download names keep the README links current.
 4. Verify all three public links and the tag. For a failed run, inspect any draft before retrying. For changed binaries, publish a higher version. Never replace published files in place.
 
+## Publish from a fork
+
+[Release](../.github/workflows/release.yml) builds the macOS disk image and ZIP with the Linux x64 AppImage and Debian package, then publishes them with SHA256SUMS. It never runs in the upstream repository, where every release must pass the signing gates above. Enable Actions in the fork first.
+
+Push a tag that matches the package version, such as `v1.2.3`, or run the workflow by hand from the ref you want to publish. A suffix such as `v1.2.3-preview.1` publishes a prerelease. An existing release is never replaced.
+
+These macOS builds are not signed with a Developer ID or notarized. macOS may block them until the person installing allows Hover under **System Settings > Privacy & Security**. The Linux packages carry no publisher signature.
+
 ## Publisher configuration
 
 The [signing policy](../.github/signing.json) records which publishers are required. Enable each flag only after configuring the corresponding GitHub environment. Restrict all three environments (including production-release) to the main branch. Missing credentials or a signing failure must block a release with that flag enabled. Keep signing keys out of the repository, logs and PR workflows.

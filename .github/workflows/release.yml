@@ -1,0 +1,197 @@
+# Publishes unsigned macOS and Linux downloads from a fork. The upstream
+# repository releases signed builds from main in build.yml, so this workflow
+# never runs there: a pushed tag must not bypass signing and notarization.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish from the selected ref. Defaults to v and the package version.
+        type: string
+      prerelease:
+        description: Mark as a prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: hover-release
+
+env:
+  CARGO_TERM_COLOR: always
+  HOVER_RUST: 1.100.0
+
+jobs:
+  plan:
+    if: github.repository != 'promptadvisers/hover'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match the tag to the package version and refuse to replace a release
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease || false }}
+        run: |
+          version=$(python3 scripts/release.py check)
+          tag=${TAG:-v$version}
+          # A suffix such as v1.2.3-preview.1 publishes a prerelease of 1.2.3.
+          if [[ $tag != "v$version" ]]; then
+            [[ $tag == "v$version-"* && $tag =~ ^v[0-9.]+-[0-9A-Za-z.-]+$ ]] ||
+              { echo "The tag must be v$version or start with v$version-" >&2; exit 1; }
+            PRERELEASE=true
+          fi
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$tag" <<<"$releases"; then
+            echo "A release already exists for $tag. Publish a new version instead." >&2
+            exit 1
+          fi
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq -- "refs/tags/$tag" <<<"$refs"; then
+            tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha)
+            [[ $tagged == "$GITHUB_SHA" ]] ||
+              { echo "$tag points to $tagged. Run this workflow from that tag." >&2; exit 1; }
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: plan
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Select the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$HOVER_RUST" --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
+          rustup default "$HOVER_RUST"
+      - name: Check assets and native code
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+          npm run check:installer
+          npm run check:claims
+          cargo test --locked --no-fail-fast --manifest-path src-rust/Cargo.toml
+      - name: Create the universal application, ZIP and disk image
+        run: |
+          HOVER_SIGN_IDENTITY=- scripts/build-macos-app.sh --universal
+          node scripts/pack-guard.mjs
+          scripts/build-dmg.sh
+          node scripts/launch-smoke.mjs release/Hover.app/Contents/MacOS/reflexdesk --timeout 120
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos
+          path: |
+            release/Hover-macOS.dmg
+            release/Hover-macOS.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Linux build and display packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config file \
+            libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            xvfb xauth xdg-utils dbus-x11
+      - name: Select the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$HOVER_RUST" --profile minimal
+          rustup default "$HOVER_RUST"
+      - name: Check assets and native code
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+          npm run check:installer
+          npm run check:claims
+          cargo test --locked --no-fail-fast --manifest-path src-rust/Cargo.toml
+      - name: Create and check the AppImage and Debian package
+        run: |
+          scripts/build-linux-package.sh
+          node scripts/pack-guard.mjs
+      - name: Install the Debian package as a user would
+        run: |
+          sudo apt-get install -y -qq ./release/Hover-*-amd64.deb
+          node scripts/launch-smoke.mjs /usr/bin/hover --timeout 120
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: |
+            release/*.AppImage
+            release/*.deb
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [plan, macos, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: publish
+          merge-multiple: true
+      - name: Publish after checking the uploaded draft against the local files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          cd publish
+          files=(Hover-macOS.dmg Hover-macOS.zip "Hover-$VERSION-x86_64.AppImage" "Hover-$VERSION-amd64.deb")
+          sha256sum "${files[@]}" > SHA256SUMS
+          cat > ../notes.md <<NOTES
+          ## Download Hover $VERSION
+
+          - **Mac** (macOS 14+, Apple silicon and Intel): open \`Hover-macOS.dmg\`, drag Hover to Applications and click Hover. This build has no Apple Developer ID signature, so macOS may block it until you allow it in System Settings > Privacy & Security.
+          - **Linux x64** (preview, needs glibc 2.39 or later): make \`Hover-$VERSION-x86_64.AppImage\` executable in your file manager and click it. On Ubuntu 24.04 or later, open \`Hover-$VERSION-amd64.deb\` instead to add Hover to your app launcher.
+
+          SHA256SUMS lists the file hashes.
+          NOTES
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --prerelease="$PRERELEASE" \
+            --title "Hover ${TAG#v}" --notes-file ../notes.md "${files[@]}" SHA256SUMS
+          uploaded=$(gh release view "$TAG" --json assets --jq '.assets[] | "\(.digest)  \(.name)"' | sort)
+          expected=$(sha256sum "${files[@]}" SHA256SUMS | sed 's/^/sha256:/' | sort)
+          [[ $uploaded == "$expected" ]] || { echo 'The uploaded files differ. Inspect the draft.' >&2; exit 1; }
+          gh release edit "$TAG" --draft=false
