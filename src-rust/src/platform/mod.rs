@@ -82,6 +82,43 @@ fn desktop_helpers_do_not_inherit_secrets() {
         .any(|(name, _)| name == "LOCAL_API_KEY" || name == "HTTPS_PROXY"));
 }
 
+/// Where other programs can start this copy of Hover. An AppImage runs from a
+/// mount that disappears on exit, so the image itself is the lasting address.
+#[cfg(feature = "desktop")]
+pub(crate) fn launch_path() -> Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    if let (Some(image), Some(mount)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR")) {
+        return Ok(image_or_exe(exe, image.into(), mount.as_ref()));
+    }
+    Ok(exe)
+}
+
+/// Programs started from an AppImage inherit its variables, so trust them only
+/// when this executable lives inside that mount.
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+fn image_or_exe(
+    exe: std::path::PathBuf,
+    image: std::path::PathBuf,
+    mount: &std::path::Path,
+) -> std::path::PathBuf {
+    match mount.canonicalize() {
+        Ok(mount) if exe.starts_with(&mount) => image,
+        _ => exe,
+    }
+}
+
+#[cfg(all(test, target_os = "linux", feature = "desktop"))]
+#[test]
+fn appimage_clients_get_the_lasting_path() {
+    let mount = tempfile::tempdir().unwrap();
+    let inside = mount.path().canonicalize().unwrap().join("usr/bin/hover");
+    let image = std::path::PathBuf::from("/home/person/Hover.AppImage");
+    assert_eq!(image_or_exe(inside, image.clone(), mount.path()), image);
+    let outside = std::path::PathBuf::from("/usr/bin/hover");
+    assert_eq!(image_or_exe(outside.clone(), image, mount.path()), outside);
+}
+
 /// Session details behind the Linux capability flags, for `doctor`.
 pub fn host_report() -> serde_json::Value {
     #[cfg(target_os = "linux")]

@@ -1633,7 +1633,7 @@ impl Desktop {
                 return Ok(v);
             }
             "client_command" => {
-                let exe = std::env::current_exe()?
+                let exe = crate::platform::launch_path()?
                     .to_str()
                     .context("Invalid application location")?
                     .to_string();
