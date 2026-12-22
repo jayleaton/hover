@@ -107,5 +107,5 @@ export function bridgePanel({ send, current, notify, protect }) {
     if (document.hidden) conceal()
   })
   window.addEventListener('blur', conceal)
-  return { sync, action, conceal }
+  return { sync, action, conceal, apply: state }
 }

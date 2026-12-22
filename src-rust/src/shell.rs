@@ -175,7 +175,7 @@ struct Desktop {
     voice: Voice,
     voice_workspace_widget: Mutex<Option<bool>>,
     connections: Connections,
-    link: tokio::sync::Mutex<Option<bridge::Server>>,
+    link: crate::voice::BridgeSlot,
     phone: tokio::sync::Mutex<Option<crate::phone::Server>>,
     receipts: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     shortcut: Mutex<String>,
@@ -681,6 +681,10 @@ fn display_event(app: &AppHandle, kind: &str, payload: Value) {
             send(app, "widget", kind, &payload);
             return;
         }
+        "bridge_state" => {
+            send(app, "console", kind, &payload);
+            return;
+        }
         "voice"
             if payload["type"] == "text"
                 && payload["role"] == "user"
@@ -922,14 +926,9 @@ impl Desktop {
         let _connection = rt.session()?;
         let keys = rt.secrets();
         self.voice.update_fish_voice(id, &next, &keys).await?;
-        let saved = (|| {
-            let mut prefs = rt.prefs.write().unwrap();
-            let mut updated = prefs.clone();
+        let saved = rt.save_pref_while_active(&keys, |updated| {
             updated.fish_voice = next;
-            settings::save_prefs(&rt.dir, &updated, &keys)?;
-            *prefs = updated;
-            Ok::<_, anyhow::Error>(())
-        })();
+        });
         if let Err(error) = saved {
             if self.voice.current(id) {
                 self.voice
@@ -1679,11 +1678,17 @@ impl Desktop {
                 if data["enabled"] == false {
                     link.take();
                 }
-                return Ok(if let Some(s) = link.as_ref() {
+                let active = link.is_some();
+                let response = if let Some(s) = link.as_ref() {
                     json!({"active":true,"access":s.access,"port":s.port,"pair":format!("{}:{}",s.port,s.guard)})
                 } else {
                     json!({"active":false})
-                });
+                };
+                drop(link);
+                if data["enabled"].is_boolean() {
+                    rt.set_voice_bridge_active(active);
+                }
+                return Ok(response);
             }
             "quit" => {
                 rt.stop();
@@ -1841,7 +1846,8 @@ fn startup(app: &AppHandle) -> Result<()> {
         Arc::new(move |kind, payload| display_event(&h, kind, payload)),
     )?);
     rt.attach_catalog(app.clone());
-    let voice = Voice::default();
+    let link: crate::voice::BridgeSlot = Default::default();
+    let voice = Voice::with_bridge(link.clone());
     let mut hotkey = String::new();
     // Option+Space is free on a stock Mac. On Windows Alt+Space is the system
     // window menu and registering it would take that away from every app.
@@ -1878,7 +1884,7 @@ fn startup(app: &AppHandle) -> Result<()> {
         rt: rt.clone(),
         connections: Connections::new(settings::use_vault()),
         voice: voice.clone(),
-        link: Default::default(),
+        link,
         phone: Default::default(),
         receipts: Default::default(),
         shortcut: Mutex::new(hotkey),

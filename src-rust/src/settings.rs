@@ -257,6 +257,10 @@ impl CodexPreset {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Prefs {
@@ -269,6 +273,8 @@ pub struct Prefs {
     pub screen: bool,
     pub incognito_shield: bool,
     pub client_yolo: bool,
+    #[serde(default = "default_true")]
+    pub voice_full_access: bool,
     pub pixels: bool,
     pub thumbnails: bool,
     pub codex_profile: String,
@@ -315,6 +321,7 @@ impl Default for Prefs {
             screen: false,
             incognito_shield: true,
             client_yolo: false,
+            voice_full_access: default_true(),
             pixels: false,
             thumbnails: false,
             codex_profile: String::new(),
@@ -1198,6 +1205,7 @@ mod tests {
         assert!(p.screen && !p.reflex && p.onboarded);
         assert_eq!(p.voice, Speech::Gemini);
         assert!(!p.start_muted);
+        assert!(p.voice_full_access);
         assert_eq!(p.local_protocol, Protocol::Chat);
     }
     #[test]

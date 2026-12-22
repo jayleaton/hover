@@ -90,6 +90,19 @@ let noticeTimer,
   chats = null,
   feedItems = []
 const plain = (v) => String(v?.message || v || '').replace(/[\u2013\u2014]/g, '-')
+function voiceFullAccessInfo() {
+  const info = state?.voice_full_access
+  if (!info?.active) return null
+  const parts = []
+  if (state.prefs?.screen) parts.push('Screen')
+  if (info.bridge) parts.push('MCP')
+  if (state.mode === 'yolo') parts.push('YOLO')
+  const label = parts.length ? 'Full access · ' + parts.join(' + ') : 'Full access'
+  const detail =
+    (info.note ? info.note + ' ' : '') +
+    'Active for this voice call. Previous settings restore when the call ends.'
+  return { label, short: 'Full access', detail }
+}
 function seen(store, key) {
   if (!key) return false
   if (store.has(key)) return true
@@ -107,8 +120,11 @@ function fitPill() {
     const range = document.createRange()
     range.selectNodeContents($('.status'))
     const voiceBadge = $('.live-service').offsetWidth
+    const accessBadge = $('.voice-access-badge').offsetWidth
     const statusW = range.getBoundingClientRect().width
-    const label = (voiceBadge ? Math.max(61, statusW) + voiceBadge + 6 : statusW)
+    const label =
+      (voiceBadge ? Math.max(61, statusW) + voiceBadge + 6 : statusW) +
+      (accessBadge ? accessBadge + 6 : 0)
     const buttons = all('.lower > button:not([hidden])').reduce((sum, b) => {
       const w = b.offsetWidth
       return sum + (w ? w + 3 : 0)
@@ -715,6 +731,11 @@ function renderStatus() {
       model.querySelector('span').textContent = voiceBadge.textContent
       model.querySelector('small').textContent = engine
     }
+    const fullAccess = live && status === 'idle' ? voiceFullAccessInfo() : null
+    const accessBadge = $('.voice-access-badge')
+    accessBadge.hidden = !fullAccess || (compact && !!(voice?.muted || voice?.hold))
+    accessBadge.textContent = fullAccess ? (compact ? fullAccess.short : fullAccess.label) : ''
+    accessBadge.title = fullAccess?.detail || ''
     $('.mini-end').hidden = !live || status !== 'idle'
     $('.new-request').hidden = status !== 'idle' || !!live
     $('.summary-open').title = showResult ? line : mode + ' · Show conversation'
@@ -765,6 +786,11 @@ function renderStatus() {
                 : live && duplex
                   ? 'You can speak while Gemini replies.'
                   : modeHints[state.mode]
+    const fullAccess = live ? voiceFullAccessInfo() : null
+    const accessBadge = $('.voice-access-badge')
+    accessBadge.hidden = !fullAccess
+    accessBadge.textContent = fullAccess?.label || ''
+    accessBadge.title = fullAccess?.detail || ''
     $('#model-state').textContent = state.prefs.screen
       ? (state.prefs.pixels ? 'Screen + images' : 'Screen labels') +
         (state.prefs.incognito_shield !== false ? ' · Incognito off' : '')
@@ -1388,6 +1414,9 @@ function event(kind, payload) {
           })
       }
       break
+    case 'bridge_state':
+      if (main) ui?.config.bridgeState(payload)
+      break
     case 'voice_state':
       if (!payload.active && payload.id && voiceSession && payload.id !== voiceSession) break
       if (payload.active) voiceSession = payload.id || ''
@@ -1646,7 +1675,7 @@ async function init() {
       })
     if (action === 'fold') return widgetView === 'pebble' ? compose() : fold()
     if (action === 'fold-rest') return fold()
-    if (action === 'rest-mic') {
+    if (action === 'rest-mic' && e.isTrusted) {
       compose()
       return protect(null, toggleVoice)
     }
@@ -1718,7 +1747,7 @@ async function init() {
         await send('hide')
       })
     if (action === 'minimize-voice' && main) protect(null, () => send('voice_minimize'))
-    if (action === 'mic') protect(null, toggleVoice)
+    if (action === 'mic' && e.isTrusted) protect(null, toggleVoice)
     if (action === 'mute') protect(null, () => (floating ? muteVoice() : send('voice_mute')))
     if (action === 'choose-voice')
       protect(null, () => {

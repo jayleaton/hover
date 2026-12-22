@@ -73,7 +73,7 @@ function form() {
           </div>
           <p class="hint" role="status" id="check-hint"></p>
         </div>
-        <div id="mic-options">${sw('start_muted', 'Start calls muted', 'Hold to talk in the floating bar, or unmute for continuous speech. Connected time may still be billed.')}${sw('direct_mic', 'Direct input', 'Boost quiet interfaces. Use headphones and system default for a Mac studio mic on input 1.')}</div>
+        <div id="mic-options">${sw('voice_full_access', 'Full access on voice calls (screen, desktop, MCP & YOLO)', 'Automatically enables screen access, window images, YOLO mode, and the local MCP bridge during voice calls, then restores prior settings when the call ends. Hard safety blocks and double-Escape stop always stay on.')}${sw('start_muted', 'Start calls muted', 'Hold to talk in the floating bar, or unmute for continuous speech. Connected time may still be billed.')}${sw('direct_mic', 'Direct input', 'Boost quiet interfaces. Use headphones and system default for a Mac studio mic on input 1.')}</div>
         <div id="fish-voice">${field('fish_voice', 'Voice ID', 'Account default')}</div>
         <p class="hint" id="fish-live-note" hidden>Uses Fish Realtime1-Mini with a Fish API key. No private agent required. Connected time is billed even on mute. Audio, tool results and transcripts go to Fish under your account’s retention settings.</p>
         <div id="agent">
@@ -544,5 +544,16 @@ export function connections({ send, save, refresh, current, notify, protect }) {
       if (action === 'quit') await send('quit')
     })
   }
-  return { render, probe, panel, stopPreview: () => { check.stop(); library.stop(); phone.conceal() }, dirty: () => dirty }
+  return {
+    render,
+    probe,
+    panel,
+    bridgeState: (data) => bridge.apply(data),
+    stopPreview: () => {
+      check.stop()
+      library.stop()
+      phone.conceal()
+    },
+    dirty: () => dirty,
+  }
 }
