@@ -2,6 +2,7 @@
 //! connection never commits the draft. Setting writes are compare-and-swap.
 use crate::{
     accounts::{self, Account, LoginManager},
+    doctor,
     endpoint::Target,
     engine::Runtime,
     model::signature,
@@ -249,15 +250,20 @@ impl Connections {
                 let mut result = json!({"profiles":{"codex":codex.profiles(),"claude":claude.profiles()},
                     "gws":providers::executable("gws").is_some(),
                     "drafts":providers::executable("gws-mail").is_some(),
+                    "tools":providers::installed_tools(),
                     "login":login_state});
                 if active.local_only || p.local_only {
                     result["offline"] = json!(true);
+                    result["local_servers"] = doctor::local_servers().await;
                     return Ok(result);
                 }
-                let (cx, cl, workspace) =
-                    tokio::join!(codex.status(&k), claude.status(&k), async {
-                        active.workspace && gws.status(&k).await.signed_in()
-                    });
+                let (cx, cl, workspace, servers) = tokio::join!(
+                    codex.status(&k),
+                    claude.status(&k),
+                    async { active.workspace && gws.status(&k).await.signed_in() },
+                    doctor::local_servers()
+                );
+                result["local_servers"] = servers;
                 result["accounts"] = json!({"codex":cx,"claude":cl});
                 result["workspace_signed_in"] = json!(workspace);
                 if !login_active {

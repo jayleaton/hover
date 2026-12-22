@@ -9,7 +9,7 @@ use anyhow::{ensure, Context, Result};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::{
-    collections::{hash_map::DefaultHasher, HashMap},
+    collections::{hash_map::DefaultHasher, BTreeMap, HashMap},
     hash::{Hash, Hasher},
     path::PathBuf,
     process::Stdio,
@@ -102,6 +102,14 @@ pub fn executable(name: &str) -> Option<PathBuf> {
         cache.insert(key, (found.clone(), Instant::now()));
     }
     found
+}
+/// Which supported command line tools exist here. This looks for files only. It
+/// starts nothing and never opens another tool's credentials.
+pub fn installed_tools() -> BTreeMap<&'static str, bool> {
+    ["claude", "codex", "agy", "gemini", "gws"]
+        .into_iter()
+        .map(|name| (name, executable(name).is_some()))
+        .collect()
 }
 // Only expose network routing settings to the two model CLIs. Do not
 // forward proxy credentials, request paths, query tokens or fragments.
