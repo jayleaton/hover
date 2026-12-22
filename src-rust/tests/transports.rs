@@ -288,13 +288,19 @@ async fn cancelled_provider_check_releases_profile_and_never_saves_its_draft() {
         .collect("https://example.com", "scrape", 1, "", Origin::Mcp)
         .await
         .is_err());
-    assert_eq!(
-        panel
-            .handle(&rt, "auth_status", json!({"draft":remote}))
-            .await
-            .unwrap()["offline"],
-        true
-    );
+    let status = panel
+        .handle(&rt, "auth_status", json!({"draft":remote}))
+        .await
+        .unwrap();
+    assert_eq!(status["offline"], true);
+    assert!(status.get("accounts").is_none());
+    for tool in ["claude", "codex", "agy", "gemini"] {
+        assert!(status["tools"][tool].is_boolean(), "{tool}");
+    }
+    // Discovery stays on the preset ports. The saved address sees no request.
+    for server in ["ollama", "lm_studio", "cli_proxy"] {
+        assert!(status["local_servers"][server]["reachable"].is_boolean());
+    }
     assert_eq!(rt.preferences(), next);
     assert_eq!(host.count(), 2);
 }

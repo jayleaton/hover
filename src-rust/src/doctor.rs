@@ -41,26 +41,24 @@ async fn local_server(url: &str) -> Value {
     }
 }
 
+/// The preset loopback ports only, without credentials. A custom address may
+/// belong to something else, so it is never probed.
+pub(crate) async fn local_servers() -> Value {
+    let (ollama, lm_studio, cli_proxy) = tokio::join!(
+        local_server("http://127.0.0.1:11434/api/tags"),
+        local_server("http://127.0.0.1:1234/v1/models"),
+        local_server("http://127.0.0.1:8317/v1/models")
+    );
+    json!({"ollama": ollama, "lm_studio": lm_studio, "cli_proxy": cli_proxy})
+}
+
 pub async fn report() -> Value {
     let dir = settings::data_dir();
     let isolated = settings::isolated_dir().is_some();
     let (prefs, keys) = settings::load_prefs_and_keys(&dir, settings::use_vault());
     let supports = platform::capabilities();
     let permissions = platform::Native.permissions();
-    let clis: serde_json::Map<String, Value> = ["codex", "claude", "agy", "gws"]
-        .into_iter()
-        .map(|name| {
-            (
-                name.to_owned(),
-                json!(providers::executable(name).is_some()),
-            )
-        })
-        .collect();
-    let (ollama, lm_studio, cli_proxy) = tokio::join!(
-        local_server("http://127.0.0.1:11434/api/tags"),
-        local_server("http://127.0.0.1:1234/v1/models"),
-        local_server("http://127.0.0.1:8317/v1/models")
-    );
+    let servers = local_servers().await;
     let decision = if !supports.desktop_control {
         "unavailable: no desktop adapter for this session"
     } else if prefs.local_only {
@@ -91,8 +89,8 @@ pub async fn report() -> Value {
         "client_yolo": prefs.client_yolo,
         "keys_present": keys_present,
         "key_sources": keys.sources(),
-        "command_line_tools": clis,
-        "local_servers": {"ollama": ollama, "lm_studio": lm_studio, "cli_proxy": cli_proxy},
+        "command_line_tools": providers::installed_tools(),
+        "local_servers": servers,
     });
     if cfg!(target_os = "linux") {
         report["display_session"] = json!(platform::linux_session());
