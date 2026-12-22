@@ -52,6 +52,7 @@ Hover is an [open-source](LICENSE) assistant that floats above your apps. Use it
 
 - **Mac** · [Download the universal disk image](https://github.com/promptadvisers/hover/releases/latest/download/Hover-macOS.dmg), open it and drag Hover to Applications. Launch Hover from Applications.
 - **Windows 10 or 11** · Choose [x64](https://github.com/promptadvisers/hover/releases/latest/download/Hover-Windows-x64-setup.exe) for Intel or AMD, or [ARM64](https://github.com/promptadvisers/hover/releases/latest/download/Hover-Windows-arm64-setup.exe) for Snapdragon. Check **Settings > System > About > System type** if unsure. Run the installer and open Hover from Start.
+- **Linux x64** (preview) · From a release that includes Linux packages, make `Hover-<version>-x86_64.AppImage` executable and click it, or open `Hover-<version>-amd64.deb` on Ubuntu 24.04 or later to add Hover to your app launcher. [Linux downloads](docs/LINUX.md#install).
 
 **Mac** · From 0.8.12, the app and disk image are signed with Developer ID and notarized by Apple. If upgrading from 0.8.11, quit Hover and replace the copy in Applications. macOS may ask you to confirm permissions again.
 
@@ -359,9 +360,15 @@ scripts/build-dmg.sh
 npm run bundle -- --bundles nsis,msi --target x86_64-pc-windows-msvc --ci
 ```
 
+**Linux AppImage and `.deb`**, on any x64 Linux machine with Docker, or directly on Ubuntu 24.04:
+
+```sh
+scripts/build-linux-package.sh
+```
+
 Local builds use development settings. See [releases and signing](docs/RELEASES.md) for the distribution process.
 
-The app identifier, binary name and data folder still carry the project's first name, `reflexdesk` and `ReflexDesk`. They are kept so existing installs keep their permissions, keys and memory.
+The app identifier, binary name and data folder still carry the project's first name, `reflexdesk` and `ReflexDesk`. They are kept so existing installs keep their permissions, keys and memory. The Linux packages install the command as `hover`.
 
 More: [TESTING.md](TESTING.md), [docs/VERIFICATION.md](docs/VERIFICATION.md).
 

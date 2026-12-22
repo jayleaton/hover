@@ -9,6 +9,15 @@
 
 Linux is a preview. Hover can start on X11 and Wayland. Desktop control is available only when you enable the Hyprland preview. The contributor tested a GTK fixture on nested Hyprland. The integration check used individual components on headless Sway. See [V21, V22 and V23](VERIFICATION.md) for the limits of those checks.
 
+## Install
+
+Linux packages are for x64 and need glibc 2.39 or later, as in Ubuntu 24.04. If a release has no Linux files, build them with `scripts/build-linux-package.sh`.
+
+- **AppImage** · Download `Hover-<version>-x86_64.AppImage`. In your file manager, open its properties and allow it to run as a program. Click it to start Hover. The equivalent command is `chmod +x Hover-*.AppImage`.
+- **Ubuntu 24.04 or later, and Debian 13 or later** · Download `Hover-<version>-amd64.deb`, open it with your software installer and choose Install, or run `sudo apt install ./Hover-*-amd64.deb`. Hover appears in your app launcher and as the `hover` command.
+
+Compare the file with `SHA256SUMS` from the same release before opening it. Where this guide runs `reflexdesk`, use `hover` or the path to the AppImage.
+
 ## Setup on Hyprland
 
 1. Use Hyprland 0.55 or later with Lua support, virtual pointer and virtual keyboard protocols. Install `at-spi2-core` for accessibility and `grim` for optional window images. Follow the [build instructions](#build).
