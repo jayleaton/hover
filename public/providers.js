@@ -1,4 +1,5 @@
 import { $, all, icon, option, select, sw, providers, codexPresets, voices, fireIcon } from './layout.js'
+import { localServers } from './onboarding.js'
 
 const protocols = {
   chat: 'Chat Completions',
@@ -313,12 +314,7 @@ export function providerPanel({ current, send, notify, values, changed, probe, p
     }
     if (preset) {
       const target = preset === 'router' ? 'compatible' : 'local'
-      const [url, protocol] = {
-        ollama: ['http://127.0.0.1:11434', 'ollama'],
-        studio: ['http://127.0.0.1:1234/v1', 'chat'],
-        cliproxy: ['http://127.0.0.1:8317/v1', 'chat'],
-        router: ['https://openrouter.ai/api/v1', 'chat'],
-      }[preset]
+      const { url, protocol } = localServers[preset] || { url: 'https://openrouter.ai/api/v1', protocol: 'chat' }
       $('#' + target + '_url').value = url
       $('#' + target + '_protocol').value = protocol
       changed()

@@ -2,6 +2,15 @@
 
 All notable changes to Hover are documented here.
 
+## [Unreleased]
+
+### Guided first launch
+- Set up Hover in three steps: model, voice and permissions. The first step finds Claude Code, Codex, a CLI proxy, Ollama and LM Studio without a click and puts what already works first.
+- Add a Google or Fish Audio key and choose a voice service in the same place, or skip voice.
+- Hover asks for missing system permissions one at a time after the voice step. It never opens a system prompt at launch.
+- Checks for local servers use the preset loopback ports and send no credentials.
+- Saving Connections no longer ends an unfinished setup.
+
 ## [0.9.1] - 2026-12-22
 
 ### Typing on Mac

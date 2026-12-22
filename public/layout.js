@@ -12,8 +12,8 @@ export const select = (id, values, title, cls = '') =>
   `<span class="choice ${cls}"><select id="${id}" aria-label="${safe(title)}">${Object.entries(values)
     .map(([k, v]) => option(k, v))
     .join('')}</select>${icon('caret-down')}</span>`
-export const sw = (key, title, desc) =>
-  `<label class="switch-row"><span><strong>${title}</strong><small>${desc}</small></span><input type="checkbox" id="${key}" role="switch"><span class="switch"></span></label>`
+export const sw = (key, title, desc, on = false) =>
+  `<label class="switch-row"><span><strong>${title}</strong><small>${desc}</small></span><input type="checkbox" id="${key}" role="switch"${on ? ' checked' : ''}><span class="switch"></span></label>`
 export const providers = {
   gemini: 'Gemini 4 Neon · API',
   carbon: 'Gemini 4 Carbon · API',
@@ -130,8 +130,8 @@ export function widget() {
   <button class="rest-mic" type="button" data-action="rest-mic" aria-label="Talk now">${icon('microphone')}</button>
   <button class="rest-fold" type="button" data-action="fold-rest" aria-label="Minimize to cursor">${icon('x')}</button>
   <div class="welcome-line" hidden>
-    <div><b>How should Hover act?</b><p>Safety asks before sensitive actions. YOLO shares window labels with your model and skips approval, even for purchases.</p></div>
-    <div><button type="button" data-action="start-yolo">Use YOLO</button><button type="button" data-action="keep-drive">Use Safety</button></div>
+    <div><b>Set up Hover</b><p>Choose a model, add voice and allow desktop access. Hover asks before sensitive actions.</p></div>
+    <div><button type="button" data-action="guided-setup">Start setup</button><button type="button" data-action="keep-drive">Skip for now</button></div>
   </div>
   <div id="widget-banner" class="widget-banner" hidden></div>
   <div id="widget-drawer" class="widget-drawer" hidden>
@@ -200,10 +200,9 @@ const nav = (id) =>
 const header = (label, hint, extra = '') =>
   `<header class="section-head"><div><h1>${label}</h1><p>${hint}</p></div>${extra}</header>`
 
-const setup = `<section class="intro" id="setup" hidden>
-    <div class="intro-head"><h2>Quick setup</h2><button class="quiet" data-tab="connections">Choose a model ${icon('arrow-right')}</button><button data-action="skip" class="quiet">Skip for now</button></div>
-    <div class="intro-row">${icon('monitor')}<div><strong>Control this computer</strong><p id="access-hint"></p></div><div class="button-row" id="access-steps"></div></div>
-    <div class="intro-row">${icon('lightning')}<div><strong>Run without asking</strong><p>Run typed and voice actions without asking, including purchases. Share active window labels with your model.</p></div><button class="primary" data-action="start-yolo">Use YOLO</button></div>
+const setup = `<section class="intro" id="setup" aria-labelledby="setup-title" hidden>
+    <div class="intro-head"><h2 id="setup-title">Set up Hover</h2><button type="button" data-action="skip" class="quiet">Skip for now</button></div>
+    <div id="setup-step"></div>
 </section>`
 const starters = `<div class="starters">
   <h2>Try a task</h2>

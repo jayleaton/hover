@@ -20,6 +20,7 @@ import {
 import { coding } from './coding.js'
 import { studio } from './studio.js'
 import { connections } from './connections.js'
+import { guidedSetup } from './setup.js'
 import { renderMarkdown } from './markdown.js'
 
 const pct = (v) => Math.round((v || 0) * 100) + '%'
@@ -57,6 +58,11 @@ export function consoleUI(ctx) {
   const config = connections(ctx)
   const editor = studio(ctx)
   const handoff = coding(ctx)
+  const setup = guidedSetup({
+    ...ctx,
+    dirty: config.dirty,
+    openConnections: (panel) => tab('connections', '', panel),
+  })
   let turnVersion = 0,
     turns = [],
     speechDirty = false,
@@ -162,6 +168,7 @@ export function consoleUI(ctx) {
       config.panel(panel || undefined)
       config.probe().catch((e) => notify(e, true))
     }
+    if (name === 'session') setup.revisit()
     if (name === 'code' && proposal) handoff.received(goal, proposal)
     if (goal) {
       const input = {
@@ -776,6 +783,7 @@ export function consoleUI(ctx) {
     tab,
     workspace,
     config,
+    setup,
     control,
     step,
     restoreTurns,

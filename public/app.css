@@ -803,33 +803,41 @@ article {
   background: linear-gradient(99deg, color-mix(in oklab, var(--theme-accent) 4.3%, transparent), color-mix(in oklab, var(--theme-accent) 1.6%, transparent));
   border: 1px solid color-mix(in oklab, var(--theme-accent) 5.5%, transparent);
 }
-.intro-head, .intro-row {
+.intro-head {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 .intro-head h2 { margin-right: auto; }
 .intro .quiet { font-size: 12px; }
-.intro-row {
+#setup-step { display: grid; gap: 10px; font-size: 13px; }
+#setup-step > button { justify-self: start; }
+#setup-step > h3 { font-size: 15px; font-weight: 560; outline: none; }
+.setup-steps { display: flex; gap: 18px; list-style: none; margin: 0; padding: 0; font-size: 12px; color: var(--muted); }
+.setup-steps [aria-current] { color: var(--accent); font-weight: 580; }
+.setup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   border-top: 1px solid color-mix(in oklab, color-mix(in oklab, var(--theme-accent) 53%, color-mix(in oklab, var(--theme-foreground) 85%, var(--theme-background))) 6.3%, transparent);
-  padding-top: 12px;
+  padding-top: 10px;
 }
-.intro-row > .ico {
-  width: 19px;
-  height: 19px;
-  color: var(--accent);
-  margin: 0 3px;
-}
-.intro-row > div:first-of-type {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-}
-.intro-row > button, .intro-row > .button-row { flex-shrink: 0; }
-.intro-row strong { font-weight: 550; }
-.intro-row .button-row { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.intro-row .soft { font-size: 12px; }
-.access-ready { display: inline-flex; align-items: center; gap: 5px; color: var(--success); font-size: 12px; }
+.setup-row > div:first-child { min-width: 0; }
+.setup-row .button-row { flex-shrink: 0; gap: 6px; }
+.setup-row strong { font-weight: 550; }
+.setup-row small { display: block; font-size: 12px; color: var(--muted); }
+.setup-badge { margin-left: 8px; font-size: 11px; color: var(--accent); }
+.setup-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.setup-options.voices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.setup-options.voices button { display: grid; height: auto; padding: 10px 12px; gap: 2px; justify-content: start; justify-items: start; text-align: left; white-space: normal; }
+.setup-options small { font-size: 12px; color: var(--muted); }
+.intro .setup-options [aria-pressed='true'] { border-color: var(--accent); background: color-mix(in oklab, var(--theme-accent) 9%, transparent); }
+.setup-api { display: grid; gap: 10px; }
+.setup-key { display: grid; gap: 5px; max-width: 420px; }
+.setup-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.setup-ready, #setup p .ico { color: var(--success); vertical-align: -3px; }
+.setup-note[data-tone='bad'] { color: var(--red); }
 .intro .ico, .widget-banner .ico { pointer-events: none; }
 .intro h2 {
   font-size: 14px;
@@ -2408,8 +2416,6 @@ dialog dt {
   .intro .quiet {
     padding-inline: 10px;
   }
-  .intro-row > .ico { display: none; }
-  .intro-row .button-row { max-width: 280px; }
   .intro p {
     font-size: 12px;
   }

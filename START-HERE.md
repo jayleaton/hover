@@ -73,7 +73,7 @@ Open **Console > Connections > Execution** and pick one route:
 
 1. Press **Option + Space** on macOS (or **Ctrl + Alt + Space** on Windows or Linux with X11). On Wayland, [bind a compositor shortcut](docs/LINUX.md#wayland-shortcuts). If Raycast or Alfred owns Option + Space, launch with `HOVER_SHORTCUT="Ctrl+Shift+H" npm run dev`.
 2. Type **Open Notes** and press Return.
-3. For clicking and typing inside apps on macOS, open **Desktop setup** from the mode menu and enable **Accessibility** and **Input Monitoring** (plus **Screen Recording** for screenshots and **Microphone** for voice).
+3. On first launch, choose **Start setup** in the bar to pick a model, add voice and allow desktop access in three steps. To change access later on macOS, open **Desktop setup** from the mode menu and enable **Accessibility** and **Input Monitoring** (plus **Screen Recording** for screenshots and **Microphone** for voice).
 4. When running via `npm run dev`, macOS attaches permissions to the terminal app that launched Hover. Building a signed local bundle (`python3 scripts/macos-signing.py init` then `scripts/build-macos-app.sh`) gives Hover.app its own stable identity across rebuilds.
 
 ## Voice setup checklist
