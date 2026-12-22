@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hover
+Comment=Voice and desktop controls with local action review
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass={{exec}}
+Categories=Utility;
+Terminal=false
