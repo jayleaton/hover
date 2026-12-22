@@ -178,6 +178,7 @@ const fixtures = (opts = 'light') => {
       if (op === 'appearance') return structuredClone(state.appearance)
       if (op === 'auth_status') {
         const snap = data.draft
+        if (lab.health) return { profiles: {}, login: pendingLogin, ...structuredClone(lab.health) }
         const session = (name) => snap[name + '_profile'] || ''
         const status = (name) =>
           session(name) === 'missing'
@@ -192,6 +193,12 @@ const fixtures = (opts = 'light') => {
           profiles: { codex: ['work', 'api', 'missing'], claude: ['work'] },
           gws: true,
           drafts: true,
+          tools: { claude: true, codex: true, agy: false, gemini: true, gws: true },
+          local_servers: {
+            ollama: { reachable: true, models: 0 },
+            lm_studio: { reachable: false },
+            cli_proxy: { reachable: true, models: 3 },
+          },
           login: pendingLogin,
           offline: snap.local_only,
         }
@@ -280,6 +287,17 @@ const fixtures = (opts = 'light') => {
         state.prefs.onboarded = true
         fire('settings', state)
       }
+      if (op === 'key') {
+        if (data.expected !== state.settings_id) throw Error('Obsolete settings')
+        state.keys[data.name] = !!data.value
+        fire('settings', state)
+      }
+      if (op === 'agent_setup') {
+        state.prefs.agent_id = 'private-agent'
+        fire('settings', state)
+      }
+      if (op === 'agent_verify')
+        return { duplex: true, live: true, private: true, recording: false, clients: true, tools: 6 }
       if (op === 'card') return card
       if (op === 'mode') {
         state.mode = data.mode
@@ -623,6 +641,10 @@ const run = async (engine) => {
         for (const chord of ['Alt+Space', 'Alt+Shift+Space', 'Control+Space', 'Meta+Space', 'Shift+Space'])
           await page.keyboard.press(chord)
         assert.equal((await calls('voice_toggle')).length, 0)
+        assert(await page.isVisible('#setup'))
+        assert.equal((await calls('auth_status')).length, 1, 'Setup looks for tools once, without a click')
+        for (const op of ['permission', 'show', 'voice_open', 'login', 'key', 'prefs', 'list_models'])
+          assert.equal((await calls(op)).length, 0, op + ' on launch')
         assert(await page.isHidden('.telemetry'))
         assert(await page.isVisible('.starters'))
         await page.evaluate(()=>{lab.turns=[{id:'past',at:lab.step.at,goal:'Earlier request',text:'**Earlier reply**\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n[Source](https://example.org) [Bad](javascript:alert(1))\n\n<img src="https://example.org/pixel" onerror="alert(1)">',via:'Gemini 4 Neon · Google API'}]})
@@ -831,31 +853,189 @@ const run = async (engine) => {
           lab.fire('settings', lab.state)
         })
         await page.setViewportSize({ width: 1220, height: 806 })
-        await page.evaluate(() => {
-          lab.state.permissions.accessibility = lab.state.permissions.monitor = false
-          lab.fire('settings', lab.state)
+        // Setup asks for nothing until someone works through it.
+        for (const op of ['permission', 'mode', 'key', 'login', 'agent_setup', 'show', 'voice_open'])
+          assert.equal((await calls(op)).length, 0, op + ' before setup starts')
+        const setupClick = (id, value) => click(`#setup [data-setup="${id}"]${value ? `[data-value="${value}"]` : ''}`)
+        const heading = (text) => page.locator('#setup-heading', { hasText: text }).waitFor()
+        const permissions = async () => (await calls('permission')).map(({ data }) => data.kind)
+        const grant = (patch) =>
+          page.evaluate((patch) => {
+            Object.assign(lab.state.permissions, patch)
+            lab.fire('settings', lab.state)
+          }, patch)
+        const restart = async ({ prefs = {}, health = null, ...patch }) => {
+          await page.evaluate(
+            ({ prefs, health, patch }) => {
+              lab.state.prefs.onboarded = true
+              lab.fire('settings', lab.state)
+              lab.health = health
+              Object.assign(lab.state, patch)
+              Object.assign(lab.state.prefs, { onboarded: false, screen: false, vessel: 'codex', ...prefs })
+              lab.fire('settings', lab.state)
+              lab.calls.length = 0
+            },
+            { prefs, health, patch },
+          )
+          await heading('Choose what runs your tasks')
+          await page.locator('#setup .setup-row').first().waitFor()
+        }
+        const denied = { accessibility: false, monitor: false, capture: false, microphone: false }
+        const mac = { platform: 'macos', desktop_control: true, credential_store: true }
+
+        // macOS: a detected subscription, a new voice key, then one prompt at a time.
+        await restart({
+          supports: mac,
+          permissions: { ...denied },
+          keys: { google: false, fish: false, firecrawl: true },
+          prefs: { voice: 'text', agent_id: '' },
         })
-        await snap('setup-missing')
-        assert.equal(await page.locator('#setup [data-perm]').count(), 2)
-        await click('#setup [data-perm=accessibility]')
-        assert.equal((await calls('permission')).at(-1).data.kind, 'accessibility')
-        await page.evaluate(() => {
-          lab.state.permissions.accessibility = lab.state.permissions.monitor = true
-          lab.fire('settings', lab.state)
-          document.querySelector('[data-action=start-yolo]').click()
-        })
-        assert.equal((await calls('mode')).length, 0, 'Synthetic click cannot enable bypass')
-        assert.equal(await page.locator('#setup [data-perm]').count(), 0)
-        await action('start-yolo')
+        assert.equal(await page.locator('#setup .setup-row').first().locator('strong').innerText(), 'Codex')
+        assert.match(await page.innerText('#setup .setup-row'), /Recommended[\s\S]*detected · signed in · Plus/)
+        assert.match(await page.innerText('#setup'), /Claude Code[\s\S]*CLI proxy[\s\S]*Ollama[\s\S]*Also found: Gemini CLI/)
+        await snap('setup-model')
+        await page.evaluate(() => document.querySelector('#setup [data-setup=use][data-value=claude]').click())
+        assert.equal((await calls('prefs')).length, 0, 'Synthetic click cannot change setup')
+        await setupClick('other')
+        await setupClick('api', 'openai')
+        await snap('setup-api')
+        await setupClick('use', 'claude')
+        await heading('Set up Voice?')
+        assert.equal(await page.evaluate(() => lab.state.prefs.vessel), 'claude')
+        assert.equal(await page.evaluate(() => lab.state.prefs.onboarded), false)
+        await snap('setup-voice')
+        await setupClick('voice', 'gemini')
+        await setupClick('voice-use')
+        await page.locator('#setup .setup-note[data-tone=bad]').waitFor()
+        await page.fill('#setup-key', 'half-typed')
+        await emit('settings', await page.evaluate(() => lab.state))
+        assert.equal(await page.inputValue('#setup-key'), 'half-typed')
+        assert.deepEqual(await permissions(), [])
+        await page.fill('#setup-key', 'fixture-key')
+        await setupClick('voice-use')
+        await heading('Permissions')
+        assert.deepEqual((await calls('key')).at(-1).data, { name: 'google', value: 'fixture-key', expected: (await calls('key')).at(-1).data.expected })
+        assert.equal(await page.evaluate(() => lab.state.prefs.voice), 'gemini')
+        assert(!(await page.innerHTML('#setup')).includes('fixture-key'))
+        await page.waitForFunction(() => lab.calls.some((c) => c.op === 'permission'))
+        assert.deepEqual(await permissions(), ['accessibility'])
+        assert.equal(await page.isChecked('#setup-screen'), false)
+        await snap('setup-access')
+        await click('#setup [data-action=reveal-app]')
+        assert.equal((await calls('reveal_app')).length, 1)
+        await emit('settings', await page.evaluate(() => lab.state))
+        assert.deepEqual(await permissions(), ['accessibility'], 'A waiting prompt is never repeated')
+        // Another page never opens the next prompt.
+        await tab('memory')
+        await grant({ accessibility: true })
+        assert.deepEqual(await permissions(), ['accessibility'])
+        await tab('session')
+        await page.waitForFunction(() => lab.calls.filter((c) => c.op === 'permission').length === 2)
+        await grant({ monitor_allowed: true })
+        await page.waitForFunction(() => lab.calls.filter((c) => c.op === 'permission').length === 3)
+        assert.equal(await page.isChecked('#setup-screen'), true)
+        await setupClick('next-permission')
+        await page.waitForFunction(() => lab.calls.filter((c) => c.op === 'permission').length === 4)
+        await grant({ monitor: true, microphone: true })
+        assert.deepEqual(await permissions(), ['accessibility', 'monitor', 'capture', 'microphone'])
+        await click('#setup [data-perm=capture]')
+        assert.equal((await permissions()).at(-1), 'capture')
+        await setupClick('finish')
         await page.waitForSelector('#setup', { state: 'hidden' })
-        assert.deepEqual((await calls('mode')).at(-1).data, { mode: 'yolo', setup: true })
-        assert.equal(await page.getAttribute('[data-mode=yolo]', 'aria-pressed'), 'true')
-        assert.equal(await page.evaluate(() => lab.state.prefs.screen), true)
+        assert.equal(await page.evaluate(() => lab.state.prefs.screen && lab.state.prefs.onboarded), true)
         assert.equal(await page.evaluate(() => lab.state.prefs.pixels), false)
-        await page.evaluate(() => {
-          lab.state.prefs.screen = lab.state.prefs.onboarded = false
-          lab.fire('settings', lab.state)
+        assert.equal((await calls('mode')).length, 0)
+        assert.equal((await calls('voice_open')).length, 0)
+
+        // Fish Live 3 creates and checks its private agent before it is selected.
+        await restart({ supports: mac, permissions: { ...denied }, keys: { fish: true }, prefs: { voice: 'text', agent_id: '' } })
+        await setupClick('keep')
+        await setupClick('voice', 'fish')
+        await snap('setup-fish-agent')
+        await setupClick('voice-use')
+        await heading('Permissions')
+        assert.equal((await calls('agent_setup')).length, 1)
+        assert.equal((await calls('agent_verify')).length, 1)
+        assert.equal(await page.evaluate(() => lab.state.prefs.voice), 'fish')
+
+        // Linux: AT-SPI turns on by itself. A missing key store never shows a dead field.
+        await restart({
+          supports: { platform: 'linux', desktop_control: true, credential_store: false },
+          permissions: { ...denied, monitor_allowed: true },
+          keys: {},
+          prefs: { voice: 'text' },
         })
+        await setupClick('keep')
+        assert.equal(await page.locator('#setup-key').count(), 0)
+        assert(await page.isDisabled('#setup [data-setup=voice-use]'))
+        assert.match(await page.innerText('#setup'), /GOOGLE_API_KEY/)
+        await snap('setup-voice-linux')
+        await setupClick('voice-skip')
+        await page.waitForFunction(() => lab.calls.some((c) => c.op === 'permission'))
+        await grant({ accessibility: true, monitor: true })
+        assert.deepEqual(await permissions(), ['accessibility'])
+        assert.match(await page.innerText('#setup'), /Install grim/)
+        assert.doesNotMatch(await page.innerText('#setup'), /Microphone/)
+        await snap('setup-access-linux')
+        await click('#setup label:has(#setup-screen)')
+        await setupClick('finish')
+        await page.waitForSelector('#setup', { state: 'hidden' })
+        assert.equal(await page.evaluate(() => lab.state.prefs.screen), false, 'Reading the window stays a choice')
+
+        // No CLI: a protected proxy, a server with several models, and Device only.
+        const servers = { cli_proxy: { reachable: true, key_required: true }, ollama: { reachable: true, models: 2 } }
+        const none = { accounts: { codex: { state: 'missing' }, claude: { state: 'signed_out' } }, tools: {}, local_servers: servers }
+        await restart({ supports: mac, permissions: { ...denied }, health: none, prefs: { local_model: 'test' } })
+        await snap('setup-no-cli')
+        await setupClick('server', 'cliproxy')
+        await page.waitForSelector('#setup-key')
+        assert.equal((await calls('local_key')).length, 0, 'A key is sent only by Test key')
+        await snap('setup-proxy-key')
+        await setupClick('server-back')
+        await setupClick('server', 'ollama')
+        await page.selectOption('#setup-model', 'local/second')
+        await snap('setup-server-models')
+        await setupClick('server-model')
+        await heading('Set up Voice?')
+        assert.deepEqual(
+          await page.evaluate(() => [lab.state.prefs.vessel, lab.state.prefs.local_url, lab.state.prefs.local_model]),
+          ['local', 'http://127.0.0.1:11434', 'local/second'],
+        )
+        await restart({ health: none, prefs: { codex_profile: '', claude_profile: 'work' } })
+        await setupClick('signin', 'claude')
+        await page.waitForSelector('#setup-code')
+        assert(await page.isDisabled('#setup [data-action=skip]'))
+        await snap('setup-sign-in')
+        await setupClick('login-cancel')
+        await page.locator('#setup .setup-note[data-tone=bad]').waitFor()
+        assert(await page.isVisible('#setup [data-setup=signin]'))
+        await restart({ health: { offline: true, local_servers: servers }, prefs: { local_only: true, vessel: 'local', voice: 'text' } })
+        assert.equal(await page.locator('#setup [data-setup=other]').count(), 0)
+        await setupClick('keep')
+        assert.equal(await page.locator('#setup [data-setup=voice-use]').count(), 0)
+
+        await page.setViewportSize({ width: 940, height: 660 })
+        await restart({ supports: mac, prefs: { local_only: false, voice: 'fish' }, keys: { google: true, fish: true, firecrawl: true } })
+        await snap('setup-model-minimum')
+        await setupClick('keep')
+        await snap('setup-voice-minimum')
+        await setupClick('voice-skip')
+        await snap('setup-access-minimum')
+        await page.setViewportSize({ width: 1220, height: 806 })
+        await page.evaluate(() => {
+          lab.state.permissions = { accessibility: true, capture: true, microphone: false, monitor: true }
+          Object.assign(lab.state.prefs, { claude_profile: '', local_url: 'http://127.0.0.1:11434/v1', local_protocol: 'chat', local_model: 'test' })
+          delete lab.state.supports
+          lab.health = null
+          lab.fire('settings', lab.state)
+          document.querySelector('[data-mode=yolo]').click()
+        })
+        checks.push(name + ' guided setup: detection, voice key, agent, macOS and Linux permission order, local servers, sign-in')
+        assert.equal((await calls('mode')).length, 0, 'Synthetic click cannot enable bypass')
+        await click('[data-mode=yolo]')
+        await page.waitForFunction(() => lab.state.mode === 'yolo')
+        assert.deepEqual((await calls('mode')).at(-1).data, { mode: 'yolo', setup: false })
+        assert(await page.isVisible('#setup'), 'Changing mode leaves setup open')
         assert.deepEqual(await page.locator('[data-mode]').allTextContents(), ['Safety', 'YOLO'])
         await click('[data-mode=drive]')
         await action('skip')
@@ -1668,8 +1848,17 @@ const run = async (engine) => {
         assert.equal((await calls('show')).length, 0)
         assert.equal((await calls('permission')).length, 0)
         assert.equal((await calls('voice_open')).length, 0)
-        await page.evaluate(() => document.querySelector('[data-action=start-yolo]').click())
-        assert.equal((await calls('mode')).length, 0)
+        assert.equal((await calls('auth_status')).length, 0)
+        await page.evaluate(() => document.querySelector('[data-action=guided-setup]').click())
+        assert.equal((await calls('show')).length, 0)
+        await action('guided-setup')
+        await size(44, 44)
+        await page.waitForSelector('.instrument.pebble')
+        assert.deepEqual((await calls('show')).at(-1).data, { surface: 'console', tab: 'session', panel: 'setup' })
+        assert.equal((await calls('dismiss_intro')).length, 0)
+        await action('fold')
+        await size(472, 130)
+        assert(await page.isVisible('.welcome-line'))
         await action('keep-drive')
         await bar()
         assert.equal((await calls('dismiss_intro')).length, 1)

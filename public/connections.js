@@ -28,6 +28,18 @@ const sections = {
   keys: 'API keys',
   integrations: 'Integrations',
 }
+export async function verifyAgent(send, id) {
+  const check = await send('agent_verify', { agent_id: id })
+  if (
+    !check.duplex ||
+    !check.live ||
+    !check.private ||
+    check.recording !== false ||
+    !check.clients ||
+    check.tools !== 6
+  )
+    throw Error('Check agent privacy, recording, tools and live status before starting.')
+}
 const field = (key, title, hint = '', more = '') =>
   `<label>${title}<input id="${key}" placeholder="${hint}" autocomplete="off" ${more}></label>`
 const consent = () => `<div class="group"><h2>Desktop access</h2>
@@ -355,7 +367,7 @@ export function connections({ send, save, refresh, current, notify, protect }) {
     } else v.timezone = 'local'
     $('#preferences').inert = true
     try {
-      await save({ ...v, onboarded: true }, version)
+      await save(v, version)
       render(current(), true)
     } finally {
       $('#preferences').inert = false
@@ -528,16 +540,7 @@ export function connections({ send, save, refresh, current, notify, protect }) {
           await refresh()
           render(current(), true)
         }
-        const check = await send('agent_verify', { agent_id: $('#agent_id').value.trim() })
-        if (
-          !check.duplex ||
-          !check.live ||
-          !check.private ||
-          check.recording !== false ||
-          !check.clients ||
-          check.tools !== 6
-        )
-          throw Error('Check agent privacy, recording, tools and live status before starting.')
+        await verifyAgent(send, $('#agent_id').value.trim())
         notify('Private agent ready · Six tools · Recording off')
       }
       if (['link', 'config', 'reveal'].includes(action)) return bridge.action(action)

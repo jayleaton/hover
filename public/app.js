@@ -478,17 +478,7 @@ function permissionButtons(steps) {
     .join('')
 }
 function renderAccess(errorText = '') {
-  if (!state) return
-  if (main) {
-    const access = desktopAccess(state.permissions)
-    const prompt = accessPrompt({ ...state, prefs: { screen: true } }, '', true)
-    $('#access-hint').textContent = prompt.hint
-    $('#access-steps').innerHTML = access.ready
-      ? `<span class="access-ready">${icon('check-circle')} Ready</span>`
-      : permissionButtons(prompt.steps) + (prompt.reveal ? revealButton : '')
-    return
-  }
-  if (!floating) return
+  if (!state || !floating) return
   const banner = $('#widget-banner')
   const setup = widgetView === 'setup'
   if (errorText) permissionIssue = accessPrompt(state, errorText).label ? errorText : ''
@@ -515,7 +505,6 @@ async function chooseMode(mode, setup = false) {
   try {
     await preferenceChange
     if (floating && ['welcome', 'setup', 'controls'].includes(widgetView)) compose()
-    if (main && setup) $('#goal').focus({ preventScroll: true })
   } finally {
     preferenceChange = null
     renderStatus()
@@ -847,6 +836,7 @@ function renderSettings(data) {
   }
   renderAccess()
   renderStatus()
+  if (main) ui.setup.update()
   if (waitingForGrant && state.prefs.screen && desktopReady()) compose()
   if (floating && widgetView === 'welcome' && p.onboarded) compose()
 }
@@ -1350,6 +1340,7 @@ function event(kind, payload) {
     case 'navigate':
       ui?.tab(payload.tab, payload.goal, payload.panel, payload.proposal)
       if (main && payload.tab === 'session' && payload.panel === 'choose-voice') protect(null, voiceUI.choose)
+      if (main && payload.tab === 'session' && payload.panel === 'setup') ui.setup.reveal()
       break
     case 'dataset':
       ui?.dataset(payload)
@@ -1665,8 +1656,12 @@ async function init() {
       setWidgetView(widgetView === 'setup' ? 'compose' : 'setup')
       return
     }
-    if (action === 'start-yolo' && e.isTrusted) {
-      protect(b, () => chooseMode('yolo', true))
+    // Keep the introduction pending. Only the console, a skip or a first task ends it.
+    if (action === 'guided-setup' && e.isTrusted) {
+      protect(b, async () => {
+        await showConsole('session', 'setup')
+        fold()
+      })
       return
     }
     if (action === 'compose') return compose()
@@ -1704,7 +1699,7 @@ async function init() {
       protect(b, () => run(b.dataset.preview))
       return
     }
-    if (mode && e.isTrusted) protect(null, () => chooseMode(mode, mode === 'yolo' && !state.prefs.onboarded))
+    if (mode && e.isTrusted) protect(null, () => chooseMode(mode, floating && mode === 'yolo' && !state.prefs.onboarded))
     if (action === 'stop') {
       currentReq = ''
       protect(null, () => send('stop'))
